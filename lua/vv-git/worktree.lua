@@ -210,7 +210,7 @@ function M.open_manager(state, on_select, config)
     { key = 'a', desc = 'Add', run = add },
     { key = 'd', desc = 'Remove', run = remove },
     { key = 'r', desc = 'Refresh', run = function() refresh() end },
-    { key = '?', desc = 'Help', run = function(current)
+    { key = 'g?', desc = 'Help', run = function(current)
       require('vv-utils.help_panel').open({
         source_buf = current.buf,
         desc_prefix = DESC_PREFIX .. ': ',

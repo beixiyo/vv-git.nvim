@@ -14,7 +14,7 @@ local Git = require('vv-git.git')
 local InlineDiff = require('vv-git.inline_diff')
 local FilePolicy = require('vv-git.file_policy')
 local FileHighlight = require('vv-utils.fs.file_info_highlight')
-local FileRender = require('vv-utils.fs.file_render')
+local FileFormat = require('vv-utils.fs.file_format')
 local RightKeymaps = require('vv-git.right.keymaps')
 local RightOptions = require('vv-git.right.options')
 local Buffers = require('vv-git.right.buffers')
@@ -816,7 +816,7 @@ function M.show(state, node, section, force_single, root)
     FileHighlight.apply(buf)
     attach_single(buf, nil, nil)
   elseif info then
-    local lines = FileRender.lines(info, { display_path = node.relpath })
+    local lines = FileFormat.lines(info, { display_path = node.relpath })
     local buf = Buffers.create_info(lines, abspath)
     FileHighlight.apply(buf)
     attach_single(buf, nil, nil)
@@ -828,6 +828,7 @@ function M.show(state, node, section, force_single, root)
     local render = plan.fetch_mode == 'serial'
         and render_serial_rev_with_inline
         or render_single_rev_with_inline
+
     render(
       assert(plan.a_rev),
       assert(plan.b_rev),
