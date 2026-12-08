@@ -240,10 +240,13 @@ local function schedule_diff_sync(state)
     if not is_valid() then return end
     api.nvim_win_call(a_win, function() pcall(vim.cmd, 'diffupdate') end)
 
-    for _, w in ipairs({ a_win, b_win }) do
-      -- DiffUpdated / foldexpr 等用户回调可能同步关闭或替换 owner
-      if not is_valid() then return end
-      api.nvim_win_call(w, function() pcall(vim.cmd, 'normal! zX') end)
+    -- zX 会强制把 foldenable 改回 true；仅在启用未改动折叠时才重算折叠
+    if handlers.get_config().fold_unchanged then
+      for _, w in ipairs({ a_win, b_win }) do
+        -- DiffUpdated / foldexpr 等用户回调可能同步关闭或替换 owner
+        if not is_valid() then return end
+        api.nvim_win_call(w, function() pcall(vim.cmd, 'normal! zX') end)
+      end
     end
 
     if not is_valid() then return end

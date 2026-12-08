@@ -209,4 +209,23 @@ T['初始化排队期间 promote 保留必要原生刷新且旧快照不再重�
   end)
 end
 
+T['fold_unchanged=false 时不执行 zX 且双栏保持 foldenable=false'] = function()
+  setup()
+  child.lua_func(function()
+    local api = vim.api
+    require('vv-git').setup({
+      auto_refresh = false,
+      preview = false,
+      fold_unchanged = false,
+      worktree_preview = 'snapshot',
+      snapshot_promote_ms = false,
+    })
+    local view = show()
+    observe(); drain()
+    assert(refreshes == 1 and folds == 0, '禁折叠模式不得执行 zX：' .. refreshes .. '/' .. folds)
+    assert(not vim.wo[view.a_win].foldenable, 'a_win 必须保持 foldenable=false')
+    assert(not vim.wo[view.b_win].foldenable, 'b_win 必须保持 foldenable=false')
+  end)
+end
+
 return T
