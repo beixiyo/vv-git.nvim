@@ -94,6 +94,94 @@ local function file_count(n)
   return string.format('%d file%s', n, n == 1 and '' or 's')
 end
 
+---@param n integer
+---@return string
+local function ita_count_label(n)
+  return string.format('%d intent-to-add %s', n, n == 1 and 'entry' or 'entries')
+end
+
+---@param root string
+---@param relpath string
+---@return string
+local function abs_path(root, relpath)
+  return vim.fs.normalize(root .. '/' .. relpath)
+end
+
+---@param root string
+---@param abs string
+---@return string
+local function rel_path(root, abs)
+  local norm_root = vim.fs.normalize(root)
+  if abs:sub(1, #norm_root + 1) == norm_root .. '/' then
+    return abs:sub(#norm_root + 2)
+  end
+  return abs
+end
+
+-- 根据目标分类构造确认弹窗文案与严重级别（纯 intent-to-add / 纯 discard / 混合）
+---@param spec { kind:'file'|'dir'|'section'|'selection', label?:string, tracked:integer, untracked:integer, intent_to_add:integer }
+---@return { title:string, message:any[], severity:'info'|'warn'|'danger', confirm_label:string, error_label:string }
+local function build_discard_confirm(spec)
+  local discard_count = spec.tracked + spec.untracked
+  local ita_count = spec.intent_to_add
+  local total = discard_count + ita_count
+
+  if discard_count == 0 and ita_count > 0 then
+    local prompt_msg
+    if spec.kind == 'section' then
+      prompt_msg = string.format('Remove all %s?', ita_count_label(ita_count))
+    elseif spec.kind == 'dir' then
+      prompt_msg = string.format('Remove %s in directory %s?', ita_count_label(ita_count), spec.label)
+    elseif spec.kind == 'selection' then
+      prompt_msg = string.format('Remove %s selected?', ita_count_label(ita_count))
+    elseif ita_count > 1 then
+      prompt_msg = string.format('Remove %s for %s?', ita_count_label(ita_count), spec.label)
+    else
+      prompt_msg = string.format('Remove intent-to-add entry for %s?', spec.label)
+    end
+
+    return {
+      title = 'Remove intent-to-add?',
+      message = {
+        prompt_msg,
+        { icon = 'ℹ', icon_hl = 'DiagnosticInfo', text = 'Working tree files will not be changed.' },
+      },
+      severity = 'info',
+      confirm_label = 'Remove',
+      error_label = 'remove intent-to-add',
+    }
+  end
+
+  local prompt_msg
+  if spec.kind == 'section' then
+    prompt_msg = string.format('Are you sure you want to discard ALL %s?', file_count(total))
+  elseif spec.kind == 'dir' then
+    prompt_msg = string.format('Are you sure you want to discard directory %s (%d files)?', spec.label, total)
+  elseif spec.kind == 'selection' then
+    prompt_msg = string.format('Discard %s selected?', file_count(total))
+  else
+    prompt_msg = string.format('Are you sure you want to discard %s?', spec.label)
+  end
+
+  local message = { prompt_msg }
+  if ita_count > 0 then
+    message[#message + 1] = {
+      icon = 'ℹ',
+      icon_hl = 'DiagnosticInfo',
+      text = string.format('%s will only be removed from the index.', ita_count_label(ita_count)),
+    }
+  end
+  if spec.untracked > 0 then message[#message + 1] = untracked_warn(spec.untracked) end
+
+  return {
+    title = spec.kind == 'selection' and 'Discard selected changes?' or 'Discard changes?',
+    message = message,
+    severity = spec.untracked > 0 and 'danger' or 'warn',
+    confirm_label = 'Discard',
+    error_label = 'discard',
+  }
+end
+
 -- 给某仓库的 staged 列表补上 rename 旧路径（就地扩展）：unstage rename 需带旧路径，
 -- 否则 git restore --staged 会遗漏旧路径的 deletion 状态；stage 不能带（旧文件已不存在）
 -- rename_map 的 key 为绝对路径
@@ -233,21 +321,99 @@ local function collect_xy(node)
   return map
 end
 
--- 按 xy 状态将路径列表分为 untracked（??）和 tracked 两组
+-- 仅对 unstaged 的工作区 rename（xy 第二位为 R，例如 ` R`）补上被折叠的旧路径；
+-- staged rename 的 `RM`/`RD` 其 rename_map 属于暂存侧，丢弃工作区修改绝不能触碰旧路径
+---@param repo table?
+---@param root string
 ---@param paths string[]
 ---@param xy_map table<string, string>
----@return string[] untracked, string[] tracked
-local function split_by_tracked(paths, xy_map)
-  local untracked, tracked = {}, {}
+---@return string[]
+local function expand_unstaged_renames(repo, root, paths, xy_map)
+  local rmap = repo and repo.index and repo.index.rename_map
+  if not rmap or not next(rmap) then return paths end
 
+  local seen = {}
+  local expanded = {}
   for _, p in ipairs(paths) do
-    if xy_map[p] == '??' then
-      untracked[#untracked + 1] = p
-    else
-      tracked[#tracked + 1] = p
+    if not seen[p] then
+      seen[p] = true
+      expanded[#expanded + 1] = p
     end
   end
-  return untracked, tracked
+
+  for _, p in ipairs(paths) do
+    local xy = xy_map[p]
+    if xy and xy:sub(2, 2) == 'R' then
+      local old_abs = rmap[abs_path(root, p)]
+      if old_abs then
+        local old_rel = rel_path(root, old_abs)
+        if old_rel ~= '' and not seen[old_rel] then
+          seen[old_rel] = true
+          expanded[#expanded + 1] = old_rel
+        end
+      end
+    end
+  end
+
+  return expanded
+end
+
+-- 为单个仓库的一组 unstaged 路径生成丢弃/撤销计划，并捕获执行前核验快照（单选与多选共用）
+-- intent-to-add 索引核验失败且存在可能受影响的候选路径时 fail-closed，拒绝按普通 tracked 丢弃
+---@param repo table?
+---@param root string
+---@param paths string[]
+---@param xy_map table<string, string>
+---@return { root:string, tracked:string[], untracked:string[], intent_to_add:string[], expected?:table<string, table> }? group, string? err
+local function plan_repo_discard(repo, root, paths, xy_map)
+  local index = repo and repo.index
+  local ita_map = index and index.intent_to_add or nil
+  local ita_err = index and index.intent_to_add_error or nil
+  local expanded = expand_unstaged_renames(repo, root, paths, xy_map)
+  local untracked, tracked, intent_to_add = {}, {}, {}
+
+  for _, p in ipairs(expanded) do
+    local xy = xy_map[p]
+    if xy == '??' or (xy and xy:sub(2, 2) == '?') then
+      untracked[#untracked + 1] = p
+    else
+      if ita_err or (ita_map == nil and (xy == nil or Git.is_intent_to_add_candidate(xy))) then
+        return nil, ita_err or ('intent-to-add state unavailable for ' .. p)
+      end
+      if ita_map and ita_map[abs_path(root, p)] then
+        intent_to_add[#intent_to_add + 1] = p
+      else
+        tracked[#tracked + 1] = p
+      end
+    end
+  end
+
+  local expected
+  if index and index.status_map then
+    expected = {}
+    local rmap = index.rename_map or {}
+    local is_ita_path = {}
+    for _, p in ipairs(intent_to_add) do is_ita_path[p] = true end
+    for _, p in ipairs(expanded) do
+      local abs = abs_path(root, p)
+      expected[p] = {
+        xy = index.status_map[abs],
+        rename_old = rmap[abs],
+        intent_to_add = is_ita_path[p] == true,
+        -- 仅对会覆盖或删除工作区文件的 tracked / untracked 捕获 lstat 签名；
+        -- intent-to-add 只操作索引不改工作区文件，保留最新工作区内容即可
+        worktree = not is_ita_path[p] and Discard.worktree_signature(abs) or nil,
+      }
+    end
+  end
+
+  return {
+    root = root,
+    tracked = tracked,
+    untracked = untracked,
+    intent_to_add = intent_to_add,
+    expected = expected,
+  }
 end
 
 ---@param state table
@@ -293,26 +459,36 @@ function M.discard(state, id)
     xy_map = collect_xy(id.node)
   end
 
-  local untracked, tracked = split_by_tracked(paths, xy_map)
-  local prompt_msg
-
-  if id.section_header then
-    prompt_msg = string.format('Are you sure you want to discard ALL %s?', file_count(#paths))
-  else
-    local label = id.node.is_dir
-        and string.format('directory %s (%d files)', id.node.relpath, #paths)
-        or id.node.relpath
-    prompt_msg = string.format('Are you sure you want to discard %s?', label)
+  local group, plan_err = plan_repo_discard(repo, root, paths, xy_map)
+  if not group then
+    state._action_hint = nil
+    notify_err('discard', plan_err)
+    return
   end
 
-  local message = { prompt_msg }
-  if #untracked > 0 then message[#message + 1] = untracked_warn(#untracked) end
+  local kind = id.section_header and 'section' or (id.node.is_dir and 'dir' or 'file')
+  local confirm_spec = build_discard_confirm({
+    kind = kind,
+    label = not id.section_header and id.node.relpath or nil,
+    tracked = #group.tracked,
+    untracked = #group.untracked,
+    intent_to_add = #group.intent_to_add,
+  })
+  -- 仅撤销工作区仍存在的单文件 intent-to-add（Y 位非 D）时，文件会留在 Changes（A → ?），光标保留原位
+  local stays_in_changes = kind == 'file'
+      and #group.tracked == 0
+      and #group.untracked == 0
+      and #group.intent_to_add > 0
+      and (id.node.xy or ''):sub(2, 2) ~= 'D'
 
-  Discard.confirm(state, { { root = root, tracked = tracked, untracked = untracked } }, {
+  Discard.confirm(state, { group }, {
     loading_items = loading_items,
-    title = 'Discard changes?',
-    message = message,
-    severity = #untracked > 0 and 'danger' or 'warn',
+    title = confirm_spec.title,
+    message = confirm_spec.message,
+    severity = confirm_spec.severity,
+    confirm_label = confirm_spec.confirm_label,
+    error_label = confirm_spec.error_label,
+    preserve_cursor = stays_in_changes,
     after = function()
       refresh(state, function()
         local view = state.view
@@ -327,7 +503,7 @@ end
 -- 把多选 items 按所属仓库分桶，每桶再分 staged / unstaged
 ---@param state table
 ---@param items {root:string, base:string, relpath:string}[]
----@return table<string, { staged:string[], unstaged:string[], untracked?:string[], tracked?:string[] }>
+---@return table<string, { staged:string[], unstaged:string[], untracked?:string[], tracked?:string[], intent_to_add?:string[] }>
 local function bucket_items(state, items)
   local buckets = {}
 
@@ -374,6 +550,19 @@ function M.toggle_stage_selection(state, items)
   end)
 end
 
+---@param staged string[]
+---@param unstaged string[]
+---@return boolean
+local function has_path_overlap(staged, unstaged)
+  if #staged == 0 or #unstaged == 0 then return false end
+  local set = {}
+  for _, p in ipairs(staged) do set[p] = true end
+  for _, p in ipairs(unstaged) do
+    if set[p] then return true end
+  end
+  return false
+end
+
 -- 多选批量 discard：staged → unstage；unstaged → 弹一次确认框后 discard（跨仓库统一确认）
 ---@param state table
 ---@param items {root:string, base:string, relpath:string}[]
@@ -389,26 +578,73 @@ function M.discard_selection(state, items)
   end
 
   local buckets = bucket_items(state, items)
-  local groups = {}
-  local total_unstaged, total_untracked = 0, 0
+  local prebuilt_groups = {}
+  local overlap_roots = {}
+  local unstage_ops = {}
 
   for root, b in pairs(buckets) do
+    local repo = Subrepo.repo_of(state, root)
+    if #b.staged > 0 then
+      append_rename_olds(repo, root, b.staged)
+      unstage_ops[#unstage_ops + 1] = git_op(Git.unstage, root, b.staged, 'unstage', current_write_opts(state))
+    end
     if #b.unstaged > 0 then
-      local repo = Subrepo.repo_of(state, root)
       local xy_map = (repo and repo.tree and repo.tree.unstaged) and collect_xy(repo.tree.unstaged) or {}
-
-      b.untracked, b.tracked = split_by_tracked(b.unstaged, xy_map)
-      groups[#groups + 1] = { root = root, tracked = b.tracked, untracked = b.untracked }
-      total_unstaged = total_unstaged + #b.unstaged
-      total_untracked = total_untracked + #b.untracked
+      local expanded = expand_unstaged_renames(repo, root, b.unstaged, xy_map)
+      if has_path_overlap(b.staged, expanded) then
+        -- 同一路径跨 Staged / Changes 同时选中时，unstage 会改变其状态（如 MM →  M、AM → ??、DA → 干净），
+        -- 需在 unstage 完成后重查最新索引再生成丢弃计划，避免自触发竞态中止或分类过时
+        if repo and repo.index and repo.index.intent_to_add_error then
+          state._action_hint = nil
+          notify_err('discard', repo.index.intent_to_add_error)
+          return
+        end
+        overlap_roots[#overlap_roots + 1] = root
+      else
+        local group, plan_err = plan_repo_discard(repo, root, b.unstaged, xy_map)
+        if not group then
+          state._action_hint = nil
+          notify_err('discard', plan_err)
+          return
+        end
+        prebuilt_groups[#prebuilt_groups + 1] = group
+      end
     end
   end
 
-  local unstage_ops = {}
-  for root, b in pairs(buckets) do
-    if #b.staged > 0 then
-      unstage_ops[#unstage_ops + 1] = git_op(Git.unstage, root, b.staged, 'unstage', current_write_opts(state))
+  local function open_confirm(groups)
+    local total_tracked, total_untracked, total_ita = 0, 0, 0
+    for _, group in ipairs(groups) do
+      total_tracked = total_tracked + #group.tracked
+      total_untracked = total_untracked + #group.untracked
+      total_ita = total_ita + #group.intent_to_add
     end
+    if total_tracked + total_untracked + total_ita == 0 then
+      Loader.reload_index(state)
+      return
+    end
+
+    local confirm_spec = build_discard_confirm({
+      kind = 'selection',
+      tracked = total_tracked,
+      untracked = total_untracked,
+      intent_to_add = total_ita,
+    })
+
+    Discard.confirm(state, groups, {
+      loading_items = vim.tbl_map(function(it)
+        return { root = it.root, base = it.base, relpath = it.relpath }
+      end, vim.tbl_filter(function(it) return it.base == 'unstaged' end, items)),
+      title = confirm_spec.title,
+      message = confirm_spec.message,
+      severity = confirm_spec.severity,
+      confirm_label = confirm_spec.confirm_label,
+      error_label = confirm_spec.error_label,
+      owner_root = owner_root,
+      owner_generation = owner_generation,
+      after = function() Loader.reload_index(state) end,
+      on_cancel = function() Loader.reload_index(state) end,
+    })
   end
 
   join(unstage_ops, function()
@@ -416,25 +652,60 @@ function M.discard_selection(state, items)
       state._action_hint = nil
       return
     end
-    if total_unstaged == 0 then
-      Loader.reload_index(state)
+    if #overlap_roots == 0 then
+      open_confirm(prebuilt_groups)
       return
     end
-    local message = { string.format('Discard %s selected?', file_count(total_unstaged)) }
-    if total_untracked > 0 then message[#message + 1] = untracked_warn(total_untracked) end
 
-    Discard.confirm(state, groups, {
-      loading_items = vim.tbl_map(function(it)
-        return { root = it.root, base = it.base, relpath = it.relpath }
-      end, vim.tbl_filter(function(it) return it.base == 'unstaged' end, items)),
-      title = 'Discard selected changes?',
-      message = message,
-      severity = total_untracked > 0 and 'danger' or 'warn',
-      owner_root = owner_root,
-      owner_generation = owner_generation,
-      after = function() Loader.reload_index(state) end,
-      on_cancel = function() Loader.reload_index(state) end,
-    })
+    local fresh_indexes = {}
+    local refresh_ops = {}
+    for _, root in ipairs(overlap_roots) do
+      refresh_ops[#refresh_ops + 1] = function(done)
+        Git.index(root, function(idx)
+          fresh_indexes[root] = idx
+          done()
+        end)
+      end
+    end
+
+    join(refresh_ops, function()
+      if not current() then
+        state._action_hint = nil
+        return
+      end
+
+      local groups = vim.deepcopy(prebuilt_groups)
+      for _, root in ipairs(overlap_roots) do
+        if not Subrepo.current_root(state, root) then
+          state._action_hint = nil
+          return
+        end
+        local fresh = fresh_indexes[root]
+        if not fresh then
+          state._action_hint = nil
+          notify_err('discard', 'failed to refresh Git status after unstage')
+          Loader.reload_index(state)
+          return
+        end
+        local fresh_tree = Tree.build(fresh.status_map or {}, root)
+        local fresh_xy = collect_xy(fresh_tree.unstaged)
+        local remaining = {}
+        for _, p in ipairs(buckets[root].unstaged) do
+          if fresh_xy[p] then remaining[#remaining + 1] = p end
+        end
+        if #remaining > 0 then
+          local group, plan_err = plan_repo_discard({ index = fresh, tree = fresh_tree }, root, remaining, fresh_xy)
+          if not group then
+            state._action_hint = nil
+            notify_err('discard', plan_err)
+            Loader.reload_index(state)
+            return
+          end
+          groups[#groups + 1] = group
+        end
+      end
+      open_confirm(groups)
+    end)
   end)
 end
 

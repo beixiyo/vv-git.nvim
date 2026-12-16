@@ -56,7 +56,7 @@ end
 ---@param a table<string,string>?
 ---@param b table<string,string>?
 ---@return boolean
-local function same_status_map(a, b)
+local function same_map(a, b)
   if a == b then return true end
   local count = 0
   for key, value in pairs(a or {}) do
@@ -101,7 +101,16 @@ local function matches_rendered_snapshot(state, roots, indexes, infos)
   for i = 1, #roots do
     local root = roots[i]
     if snapshot.roots[i] ~= root then return false end
-    if not same_status_map(snapshot.status[root], indexes[root] and indexes[root].status_map) then
+    if not same_map(snapshot.status[root], indexes[root] and indexes[root].status_map) then
+      return false
+    end
+    if not same_map(snapshot.rename[root], indexes[root] and indexes[root].rename_map) then
+      return false
+    end
+    if not same_map(snapshot.intent_to_add[root], indexes[root] and indexes[root].intent_to_add) then
+      return false
+    end
+    if snapshot.intent_to_add_error[root] ~= (indexes[root] and indexes[root].intent_to_add_error or nil) then
       return false
     end
     if not same_repo_info(snapshot.info[root], infos[root]) then return false end
@@ -114,12 +123,23 @@ end
 ---@param indexes table<string, table>
 ---@param infos table<string, VVGitRepoInfo>
 local function store_snapshot(state, roots, indexes, infos)
-  local status, info = {}, {}
+  local status, rename, intent_to_add, intent_to_add_error, info = {}, {}, {}, {}, {}
   for _, root in ipairs(roots) do
-    status[root] = indexes[root] and indexes[root].status_map or {}
+    local idx = indexes[root]
+    status[root] = idx and idx.status_map or {}
+    rename[root] = idx and idx.rename_map or {}
+    intent_to_add[root] = idx and idx.intent_to_add or nil
+    intent_to_add_error[root] = idx and idx.intent_to_add_error or nil
     info[root] = infos[root]
   end
-  state._index_snapshot = { roots = vim.deepcopy(roots), status = status, info = info }
+  state._index_snapshot = {
+    roots = vim.deepcopy(roots),
+    status = status,
+    rename = rename,
+    intent_to_add = intent_to_add,
+    intent_to_add_error = intent_to_add_error,
+    info = info,
+  }
 end
 
 -- 由 config.subrepo.prune（数组）构造跳过的目录名集合（.git 始终跳过）
@@ -143,13 +163,20 @@ local function strip_subroots(status_map, is_subroot)
   return m
 end
 
--- 统一父/子仓库 index 表形状：{ status_map, rename_map }（调用方只读 rename_map，
--- status_map 一并带上让父子结构一致，避免后续按节点仓库读 repo.index.status_map 时父子不对称）
+-- 统一父/子仓库 index 表形状：{ status_map, rename_map, intent_to_add, intent_to_add_error }
+-- 注意：intent_to_add 为 nil 表示核验失败/未提供，不得静默改写成空表 {}
 ---@param status_map table<string, string>
 ---@param rename_map table?
+---@param intent_to_add table<string, boolean>?
+---@param intent_to_add_error string?
 ---@return table
-local function make_repo_index(status_map, rename_map)
-  return { status_map = status_map, rename_map = rename_map or {} }
+local function make_repo_index(status_map, rename_map, intent_to_add, intent_to_add_error)
+  return {
+    status_map = status_map,
+    rename_map = rename_map or {},
+    intent_to_add = intent_to_add,
+    intent_to_add_error = intent_to_add_error,
+  }
 end
 
 -- 父仓库：用自身 status（剔除子仓库根折叠条目）建 index + tree，就地写入 state
@@ -160,7 +187,8 @@ end
 ---@param root string
 local function build_parent_repo(state, pidx, is_subroot, info, root)
   local pmap = strip_subroots(pidx and pidx.status_map, is_subroot)
-  state.index = make_repo_index(pmap, pidx and pidx.rename_map)
+  local pita = pidx and pidx.intent_to_add and strip_subroots(pidx.intent_to_add, is_subroot) or nil
+  state.index = make_repo_index(pmap, pidx and pidx.rename_map, pita, pidx and pidx.intent_to_add_error)
   state.tree = Tree.build(pmap, root)
   state.repo_info = info
   state.branch = info and info.branch or nil
@@ -179,13 +207,14 @@ local function build_subrepos(state, subroots, indexes, is_subroot, infos, paren
   for _, sr in ipairs(subroots) do
     local idx = indexes[sr]
     local smap = strip_subroots(idx and idx.status_map, is_subroot)
+    local sita = idx and idx.intent_to_add and strip_subroots(idx.intent_to_add, is_subroot) or nil
     state.subrepos[#state.subrepos + 1] = {
       root = sr,
       label = sr:sub(#parent_root + 2), -- 相对父根：'nested' / 'nested/deep'
       branch = infos[sr] and infos[sr].branch or nil,
       repo_info = infos[sr],
       tree = Tree.build(smap, sr),
-      index = make_repo_index(smap, idx and idx.rename_map),
+      index = make_repo_index(smap, idx and idx.rename_map, sita, idx and idx.intent_to_add_error),
     }
   end
 end

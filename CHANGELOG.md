@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.5 - 2026-12-16
+
+### Changed
+
+- worktree 管理帮助快捷键由 `?` 统一为 `g?`
+- 丢弃确认框区分纯 `intent-to-add` 撤销（`info`）与破坏性丢弃；确认后写入前实时复核目标的 Git 状态与工作区文件元数据，外部改动或索引核验失败时 fail-closed 中止并刷新面板
+
+### Fixed
+
+- 修复对 `git add -N`（intent-to-add）文件执行 discard 会清空内容且无法撤销登记的问题
+- 按路径执行的 Git 操作（stage / unstage / discard / conflict accept）统一启用 `--literal-pathspecs`，避免 `[a].ts`、`*.ts` 等通配符文件名误伤其他文件
+- 修复跨 Staged 与 Changes 同时多选同一文件（`MM`、`AM`、`DA`）时，先执行 unstage 导致后续状态复核自触发竞态中止或分类过时的问题
+- `fold_unchanged = false` 时不再执行 `zX` 覆盖 `foldenable`
+
 ## 0.5.4 - 2026-11-15
 
 ### Changed

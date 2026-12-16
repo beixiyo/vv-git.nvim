@@ -6,7 +6,7 @@ local M = {}
 local function accept_side(root, side_flag, paths, cb, opts)
   if #paths == 0 then cb(true); return end
   Operations._queue_index_write(root, function(done)
-    Operations._run(root, vim.list_extend({ 'checkout', side_flag, '--' }, paths), function(ok, err)
+    Operations._run_paths(root, { 'checkout', side_flag, '--' }, paths, function(ok, err)
       if not ok then done(false, err); return end
       Operations._run_paths(root, { 'add', '--' }, paths, done)
     end)

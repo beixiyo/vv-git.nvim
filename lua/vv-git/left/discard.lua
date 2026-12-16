@@ -44,9 +44,122 @@ local function sync_buffers(root, paths)
   end
 end
 
+-- 捕获工作区路径的轻量元数据签名（单次 lstat，不读文件内容、不递归目录）
+-- 仅用于会覆盖或删除工作区文件的 tracked / untracked 丢弃，防止确认期间其他进程写入的新内容被抹掉
+---@param abs string
+---@return table
+function M.worktree_signature(abs)
+  local st = vim.uv.fs_lstat(abs)
+  if not st then return { missing = true } end
+  return {
+    type = st.type,
+    ino = st.ino,
+    size = st.size,
+    mtime_sec = st.mtime and st.mtime.sec or 0,
+    mtime_nsec = st.mtime and st.mtime.nsec or 0,
+    ctime_sec = st.ctime and st.ctime.sec or 0,
+    ctime_nsec = st.ctime and st.ctime.nsec or 0,
+  }
+end
+
+---@param a table?
+---@param b table?
+---@return boolean
+local function same_signature(a, b)
+  if a == b then return true end
+  if not a or not b then return false end
+  return a.missing == b.missing
+      and a.type == b.type
+      and a.ino == b.ino
+      and a.size == b.size
+      and a.mtime_sec == b.mtime_sec
+      and a.mtime_nsec == b.mtime_nsec
+      and a.ctime_sec == b.ctime_sec
+      and a.ctime_nsec == b.ctime_nsec
+end
+
+-- 确认后、真正写入前实时复核目标路径的 Git 状态与工作区元数据，防止确认期间其他进程改写了暂存区或工作区
+---@param groups table[]
+---@param cb fun(ok:boolean, reason?:string, level?:integer)
+---@return fun() cancel
+local function verify_groups(groups, cb)
+  local targets = {}
+  for _, group in ipairs(groups) do
+    if group.expected and next(group.expected) then
+      targets[#targets + 1] = group
+    end
+  end
+  if #targets == 0 then
+    cb(true)
+    return function() end
+  end
+
+  local verify_scope = Async.scope()
+  local pending = #targets
+  local settled = false
+
+  local function fail(reason, level)
+    if settled then return end
+    settled = true
+    verify_scope:dispose()
+    cb(false, reason, level)
+  end
+
+  for _, group in ipairs(targets) do
+    local req = verify_scope:begin({ key = group.root, mode = 'parallel' })
+    local norm_root = vim.fs.normalize(group.root)
+    local cancel_idx = Git.index(group.root, function(fresh)
+      if not req:finish() or settled then return end
+      if not fresh then
+        fail('failed to refresh Git status before operation', vim.log.levels.ERROR)
+        return
+      end
+      if fresh.intent_to_add_error then
+        fail('cannot verify intent-to-add state: ' .. fresh.intent_to_add_error, vim.log.levels.ERROR)
+        return
+      end
+
+      local status_map = fresh.status_map or {}
+      local rename_map = fresh.rename_map or {}
+      local ita_map = fresh.intent_to_add
+      for relpath, exp in pairs(group.expected) do
+        local abs = vim.fs.normalize(norm_root .. '/' .. relpath)
+        local actual_xy = status_map[abs]
+        local actual_old = rename_map[abs]
+        if ita_map == nil and (exp.intent_to_add or Git.is_intent_to_add_candidate(actual_xy)) then
+          fail('intent-to-add state unavailable for ' .. relpath, vim.log.levels.ERROR)
+          return
+        end
+        local actual_ita = (ita_map and ita_map[abs]) == true
+        if actual_xy ~= exp.xy or actual_old ~= exp.rename_old or actual_ita ~= exp.intent_to_add then
+          fail('Git status changed for ' .. relpath .. '; panel refreshed, please retry', vim.log.levels.WARN)
+          return
+        end
+        if exp.worktree and not same_signature(exp.worktree, M.worktree_signature(abs)) then
+          fail('File changed on disk for ' .. relpath .. '; panel refreshed, please retry', vim.log.levels.WARN)
+          return
+        end
+      end
+
+      pending = pending - 1
+      if pending == 0 then
+        settled = true
+        verify_scope:dispose()
+        cb(true)
+      end
+    end)
+    req:set_cancel(cancel_idx)
+  end
+
+  return function()
+    settled = true
+    verify_scope:dispose()
+  end
+end
+
 ---@param state table
----@param groups {root:string, tracked:string[], untracked:string[]}[]
----@param opts {title:string, message:any, severity:'warn'|'danger', after:fun(), on_cancel?:fun(), owner_root?:string, owner_generation?:integer, loading_items?:{root:string, base:string, relpath?:string}[]}
+---@param groups {root:string, tracked?:string[], untracked?:string[], intent_to_add?:string[], expected?:table<string, table>}[]
+---@param opts {title:string, message:any, severity:'info'|'warn'|'danger', confirm_label?:string, error_label?:string, preserve_cursor?:boolean, after:fun(), on_cancel?:fun(), owner_root?:string, owner_generation?:integer, loading_items?:{root:string, base:string, relpath?:string}[]}
 function M.confirm(state, groups, opts)
   local owner_root = opts.owner_root or state.git_root
   local owner_generation = opts.owner_generation or State.root_generation(state)
@@ -86,21 +199,35 @@ function M.confirm(state, groups, opts)
     title = opts.title,
     message = opts.message,
     severity = opts.severity,
-    confirm_label = 'Discard',
+    confirm_label = opts.confirm_label or 'Discard',
     on_confirm = function()
       if not current() then dispose(); return end
-      -- 确认后才显示：被丢弃项上转圈，直到写入后的 reload 渲染完成（项从面板消失）
+      -- 确认后才显示：被丢弃项上转圈，直到写入后的 reload 渲染完成（项从面板消失或状态更新）
       local written = LeftLoading.begin_write(state, opts.loading_items or {})
       local operations = {}
+      local write_opts = { is_current = current }
       for _, group in ipairs(groups) do
-        if #group.tracked > 0 then
-          operations[#operations + 1] = { root = group.root, paths = group.tracked, apply = Git.discard }
+        local tracked = group.tracked or {}
+        local untracked = group.untracked or {}
+        local intent_to_add = group.intent_to_add or {}
+        if #tracked > 0 then
+          operations[#operations + 1] = { root = group.root, paths = tracked, apply = Git.discard, sync = true }
         end
-        if #group.untracked > 0 then
+        if #untracked > 0 then
           operations[#operations + 1] = {
             root = group.root,
-            paths = group.untracked,
+            paths = untracked,
             apply = Git.discard_untracked,
+            sync = true,
+          }
+        end
+        if #intent_to_add > 0 then
+          operations[#operations + 1] = {
+            root = group.root,
+            paths = intent_to_add,
+            apply = Git.remove_intent_to_add,
+            opts = write_opts,
+            sync = false,
           }
         end
       end
@@ -110,14 +237,20 @@ function M.confirm(state, groups, opts)
         local operation = operations[index]
         if not operation then
           if first_error then
-            vim.notify('[vv-git] discard failed: ' .. tostring(first_error), vim.log.levels.ERROR)
+            vim.notify(
+              string.format('[vv-git] %s failed: %s', opts.error_label or 'discard', tostring(first_error)),
+              vim.log.levels.ERROR
+            )
           end
           -- 部分失败也交给随后的 reload 清帧：成功项消失、失败项留在原处
           local finished = request:finish()
           written(finished)
           if finished then
-            -- finish 会执行 disposer 清空 hint，写入完成后再放回，交给 after 的 reload 渲染落到相邻文件
-            state._action_hint = hint
+            -- finish 会执行 disposer 清空 hint，写入完成后再放回，交给 after 的 reload 渲染落到相邻文件；
+            -- 仅撤销仍存在于工作区的 intent-to-add 时文件留在原分组（A → ?），不跳过当前文件
+            if not opts.preserve_cursor then
+              state._action_hint = hint
+            end
             opts.after()
           end
           return
@@ -125,12 +258,25 @@ function M.confirm(state, groups, opts)
         operation.apply(operation.root, operation.paths, function(ok, err)
           -- 不论成败、也不论面板是否已过期都要同步：磁盘可能已经被部分改动
           -- 同步出错（用户 autocmd 等）不能打断后续操作与面板刷新
-          pcall(sync_buffers, operation.root, operation.paths)
+          if operation.sync ~= false then
+            pcall(sync_buffers, operation.root, operation.paths)
+          end
           run(index + 1, first_error or (not ok and (err or 'operation failed')) or nil)
-        end)
+        end, operation.opts)
       end
 
-      run(1)
+      local cancel_verify = verify_groups(groups, function(ok, reason, level)
+        if not current() then written(false); dispose(); return end
+        if not ok then
+          vim.notify('[vv-git] ' .. tostring(reason), level or vim.log.levels.WARN)
+          local finished = request:finish()
+          written(finished)
+          if finished then opts.after() end
+          return
+        end
+        run(1)
+      end)
+      request:set_cancel(cancel_verify)
     end,
     on_cancel = function()
       dispose()

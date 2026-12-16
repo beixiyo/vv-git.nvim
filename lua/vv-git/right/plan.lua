@@ -72,7 +72,7 @@ function M.resolve(input)
   end
 
   if section == 'unstaged' then
-    if xy == '??' then
+    if xy == '??' or xy:sub(2, 2) == '?' then
       return {
         kind = 'single_worktree',
         path = input.relpath,

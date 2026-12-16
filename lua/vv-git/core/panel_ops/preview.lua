@@ -43,6 +43,7 @@ function L.new(context)
     local view = state.view
 
     if view and view.path == node.relpath and view.section == id.base and view.root == root
+        and (view.node and view.node.xy) == node.xy
         and view.b_win and vim.api.nvim_win_is_valid(view.b_win) then
       return
     end
