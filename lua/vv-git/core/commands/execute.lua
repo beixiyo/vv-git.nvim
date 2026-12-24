@@ -1,5 +1,6 @@
 -- 执行命令：解析光标文件的运行计划，并在确认后打开终端
 
+local Path = require('vv-utils.path')
 local State = require('vv-git.state')
 local Keymaps = require('vv-git.core.keymaps')
 local Subrepo = require('vv-git.subrepo')
@@ -17,7 +18,7 @@ function M.new(context)
       local root = Subrepo.current_root(state, id.root)
       if not root then return end
 
-      local abspath = vim.fs.normalize(root .. '/' .. id.node.relpath)
+      local abspath = Path.resolve(root, id.node.relpath)
       local plan, err = require('vv-utils.exec').resolve(abspath)
 
       if not plan then

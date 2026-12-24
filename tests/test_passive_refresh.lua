@@ -1,6 +1,13 @@
 -- 收集阶段只注册场景；每个场景由独立子进程执行
 local T, child = dofile('tests/helpers.lua').new_set()
 
+T['工作树接收混合分隔符，保留 Git 的文件名大小写'] = function()
+  child.lua_func(function()
+    local tree = require('vv-git.tree').build({ ['c:/repo/Src/Main.ts'] = ' M' }, [[C:\Repo]])
+    assert(tree.unstaged.children.Src.children['Main.ts'].relpath == 'Src/Main.ts')
+  end)
+end
+
 T['被动刷新保持文件光标，动作提示与折叠策略优先'] = function()
   child.lua_func(function()
     -- 回归：passive 刷新（auto_refresh / 保存 / gitsigns / R / commit）不拉扯光标

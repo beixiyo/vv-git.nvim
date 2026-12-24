@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- worktree.lua — 管理当前仓库的 git worktree：创建、切换、删除与刷新
 --
 -- 窗口、行号与条目的对应、光标保持、页脚按键提示都交给 vv-utils.ui_view；
@@ -42,8 +43,8 @@ local function ref_label(wt)
 end
 
 local function tilde(path)
-  local home = vim.fs.normalize(vim.env.HOME or '')
-  if home ~= '' and path:sub(1, #home) == home then return '~' .. path:sub(#home + 1) end
+  local relative = Path.relative(vim.uv.os_homedir() or '', path)
+  if relative then return relative == '.' and '~' or '~/' .. relative end
   return path
 end
 
@@ -56,7 +57,7 @@ local function build_items(list, root, max_width)
   local heads, paths, tags, ref_ends = {}, {}, {}, {}
   local head_width = 0
   for index, wt in ipairs(list) do
-    local is_current = vim.fs.normalize(wt.path) == root
+    local is_current = Path.key(wt.path) == Path.key(root)
     local head = { { is_current and CUR_MARK or ' ', is_current and 'VVGitPanelBranch' or 'Comment' }, { ' ' } }
     if BRANCH_ICON ~= '' then
       head[#head + 1] = { BRANCH_ICON, BRANCH_ICON_HL }
@@ -96,7 +97,7 @@ local function build_items(list, root, max_width)
       row = { chunks = chunks },
       data = {
         wt = list[index],
-        current = vim.fs.normalize(list[index].path) == root,
+        current = Path.key(list[index].path) == Path.key(root),
         ref_end = ref_ends[index],
       },
     }
@@ -109,7 +110,7 @@ end
 ---@param config table?
 function M.open_manager(state, on_select, config)
   if not state.git_root then return end
-  local root = vim.fs.normalize(state.git_root)
+  local root = Path.norm(state.git_root)
 
   local view ---@type VVUIViewHandle?
   local list = {} ---@type VVGitWorktree[]
@@ -123,7 +124,7 @@ function M.open_manager(state, on_select, config)
 
   local function is_active()
     if manager_closed then return false end
-    if state.git_root ~= root or state._closing then return false end
+    if Path.key(state.git_root) ~= Path.key(root) or state._closing then return false end
     if State.root_generation(state) ~= owner_generation then return false end
     -- 测试和外部调用方可能只提供 `{ git_root = ... }`；仅完整打开的 vv-git state 强制单例身份
     if state.tabpage and State.has() and not State.is_current(state) then return false end
@@ -270,7 +271,7 @@ function M.open_manager(state, on_select, config)
     end
 
     for _, wt in ipairs(next_list) do
-      if wt.is_main and not wt.bare then layout_root = vim.fs.normalize(wt.path); break end
+      if wt.is_main and not wt.bare then layout_root = Path.norm(wt.path); break end
     end
 
     local manageable = vim.tbl_filter(function(wt) return not wt.bare end, next_list)

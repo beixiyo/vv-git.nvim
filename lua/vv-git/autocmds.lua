@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 生命周期 autocmd 注册：
 --   BufWritePost                 仓内文件保存 → 刷新左栏
 --   User GitSignsChanged         gitsigns stage/unstage/reset → 刷新左栏 + 重渲染 diff
@@ -73,8 +74,7 @@ function M.setup(handlers, config)
       if not state.git_root then return end
       local name = vim.api.nvim_buf_get_name(args.buf)
       if name == '' then return end
-      name = vim.fs.normalize(name)
-      if name ~= state.git_root and name:sub(1, #state.git_root + 1) ~= state.git_root .. '/' then return end
+      if not Path.relative(state.git_root, name) then return end
       -- 与 GitSignsChanged 共用同一 tick ticket；ticket 带 setup owner identity，
       -- 旧 setup 已排队的 callback 不能清理或吞掉新 setup 的 refresh
       schedule_refresh(state, false)

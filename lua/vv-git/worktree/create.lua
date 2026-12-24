@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- Create a worktree while the manager still owns the request
 
 local Git = require('vv-git.git')
@@ -16,10 +17,10 @@ local function default_path(root, branch, config)
   local resolver = config and config.path
   if type(resolver) == 'function' then
     local ok, path = pcall(resolver, root, branch)
-    if ok and type(path) == 'string' and path ~= '' then return vim.fs.normalize(path) end
+    if ok and type(path) == 'string' and path ~= '' then return Path.norm(path) end
     vim.notify('[vv-git] worktree.path must return a non-empty path; using the default', vim.log.levels.WARN)
   end
-  return vim.fs.joinpath(root, '.worktrees', branch:match('/([^/]+)$') or branch)
+  return Path.join(root, '.worktrees', branch:match('/([^/]+)$') or branch)
 end
 
 ---@param root string
@@ -36,7 +37,7 @@ function M.run(root, layout_root, refresh, config, context)
     if not current() then return end
     -- loading 与请求同生命周期：finish / dispose / 被顶替 / manager 关闭都会经 disposer 停止
     if context.start_loading then request:set_disposer(context.start_loading('adding ' .. (branch or base))) end
-    Git.worktree_add(root, { path = vim.fs.normalize(path), base = base, branch = branch }, function(ok, err)
+    Git.worktree_add(root, { path = Path.norm(path), base = base, branch = branch }, function(ok, err)
       -- 管理器已失效但请求未被顶替时也要终结，否则 loading 会一直挂到窗口关闭
       if not current() then cancel(); return end
       if not ok then

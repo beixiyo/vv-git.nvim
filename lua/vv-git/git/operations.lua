@@ -1,5 +1,6 @@
 -- Git 索引与基础操作：状态分类、index 写队列、stage/commit/discard
 
+local Path = require('vv-utils.path')
 local utils_git = require('vv-utils.git')
 local Async = require('vv-utils.async')
 local UProcess = require('vv-utils.process')
@@ -28,7 +29,6 @@ local function parse_intent_to_add_debug(data, root, out, seen)
   seen = seen or {}
   if not data or data == '' then return out, seen, nil end
 
-  local norm_root = vim.fs.normalize(root)
   local parts = vim.split(data, '\0', { plain = true })
   if #parts < 2 then return nil, nil, 'unexpected git ls-files --debug output' end
 
@@ -44,7 +44,7 @@ local function parse_intent_to_add_debug(data, root, out, seen)
 
     local flags = tonumber(flags_hex, 16)
     if not flags then return nil, nil, 'invalid flags hex in git ls-files --debug output' end
-    local abs = vim.fs.normalize(norm_root .. '/' .. path)
+    local abs = Path.resolve(root, path)
     seen[abs] = true
     if bit.band(flags, CE_INTENT_TO_ADD) ~= 0 then
       out[abs] = true
@@ -75,14 +75,12 @@ end
 ---@param rename_map table<string, string>?
 ---@return string[]
 local function intent_to_add_candidates(root, status_map, rename_map)
-  local norm_root = vim.fs.normalize(root)
-  local prefix = norm_root .. '/'
   local seen = {}
   local candidates = {}
 
   local function add(abs)
     if not abs or seen[abs] then return end
-    local rel = abs:sub(1, #prefix) == prefix and abs:sub(#prefix + 1) or abs
+    local rel = Path.relative(root, abs) or abs
     if rel == '' then return end
     seen[abs] = true
     candidates[#candidates + 1] = rel
@@ -107,7 +105,7 @@ end
 ---@param cb fun(ok: boolean, intent_to_add?: table<string, boolean>, err?: string)
 ---@return fun() cancel
 local function query_intent_to_add(root, candidates, cb)
-  local norm_root = vim.fs.normalize(root)
+  local norm_root = Path.norm(root)
   local result, seen = {}, {}
   if #candidates == 0 then
     cb(true, result)
@@ -140,7 +138,7 @@ local function query_intent_to_add(root, candidates, cb)
         run_batch(stop_idx + 1)
       else
         for _, rel in ipairs(candidates) do
-          if not seen[vim.fs.normalize(norm_root .. '/' .. rel)] then
+          if not seen[Path.resolve(norm_root, rel)] then
             cb(false, nil, 'incomplete git ls-files --debug output: missing ' .. rel)
             return
           end
@@ -236,8 +234,7 @@ local function with_index(root, action, cb, opts)
 end
 
 local function queue_index_write(root, action, cb, opts)
-  local canonical_root = vim.uv.fs_realpath(root)
-      or vim.fs.normalize(vim.fn.fnamemodify(root, ':p'))
+  local canonical_root = Fs.real_key(root)
   local resolution_key = canonical_root .. '\0' .. (vim.env.GIT_INDEX_FILE or '')
   local resolution = index_resolutions[resolution_key]
 
@@ -247,13 +244,7 @@ local function queue_index_write(root, action, cb, opts)
   end
 
   local function enqueue(index_path)
-    local index_key = vim.uv.fs_realpath(index_path)
-    if not index_key then
-      local parent = vim.fs.dirname(index_path)
-      local real_parent = vim.uv.fs_realpath(parent)
-      index_key = real_parent and (real_parent .. '/' .. vim.fs.basename(index_path))
-          or vim.fs.normalize(index_path)
-    end
+    local index_key = Fs.real_key(index_path)
     resolution.index_key = index_key
 
     IndexQueue.enqueue(index_key, function(done)
@@ -362,9 +353,8 @@ function M.remove_intent_to_add(root, paths, cb, opts)
         done(false, 'Git operation cancelled: request is no longer current')
         return
       end
-      local norm_root = vim.fs.normalize(root)
       for _, p in ipairs(paths) do
-        if not (ita_map and ita_map[vim.fs.normalize(norm_root .. '/' .. p)]) then
+        if not (ita_map and ita_map[Path.resolve(root, p)]) then
           done(false, 'Git index changed before removing intent-to-add: ' .. p)
           return
         end

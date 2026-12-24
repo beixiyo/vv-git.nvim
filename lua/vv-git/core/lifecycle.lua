@@ -8,6 +8,7 @@ local Loader = require('vv-git.loader')
 local Guard = require('vv-git.guard')
 local Keymaps = require('vv-git.core.keymaps')
 local Subrepo = require('vv-git.subrepo')
+local Path = require('vv-utils.path')
 local UGit = require('vv-utils.git')
 local Async = require('vv-utils.async')
 local Discard = require('vv-git.left.discard')
@@ -19,12 +20,8 @@ local function get_current_relpath(root)
   local buf = vim.api.nvim_get_current_buf()
   local name = vim.api.nvim_buf_get_name(buf)
   if name == "" or not root then return nil end
-  name = vim.fs.normalize(name)
-  if name:sub(1, #root + 1) == root .. '/' then
-    local rel = name:sub(#root + 2)
-    if rel ~= "" then return rel end
-  end
-  return nil
+  local relative = Path.relative(root, name)
+  return relative ~= '.' and relative or nil
 end
 
 ---@param root string
@@ -33,20 +30,10 @@ end
 local function resolve_relpath(root, path)
   if not path or path == '' then return get_current_relpath(root) end
 
-  if path:sub(1, 1) ~= '/' then
-    local absolute = vim.fs.normalize(root .. '/' .. path)
-    if absolute ~= root and absolute:sub(1, #root + 1) ~= root .. '/' then
-      return nil, 'path is outside the Git repository: ' .. path
-    end
-    return absolute ~= root and absolute:sub(#root + 2) or nil
-  end
-
-  local absolute = vim.fs.normalize(path)
-  if absolute == root then return nil end
-  if absolute:sub(1, #root + 1) ~= root .. '/' then
-    return nil, 'path is outside the Git repository: ' .. absolute
-  end
-  return absolute:sub(#root + 2)
+  local absolute = Path.resolve(root, path)
+  local relative = Path.relative(root, absolute)
+  if not relative then return nil, 'path is outside the Git repository: ' .. path end
+  return relative ~= '.' and relative or nil
 end
 
 -- vv-explorer 最近一次切根（`]`/`[`）广播过来的目录，见 L.attach 里的 M._follow_external_root
@@ -71,7 +58,7 @@ end
 ---@param dir string
 ---@return string
 local function canonical_dir(dir)
-  return vim.uv.fs_realpath(dir) or vim.fs.normalize(dir)
+  return Path.norm(vim.uv.fs_realpath(dir) or dir)
 end
 
 ---@param root string
@@ -100,8 +87,8 @@ end
 ---@return VVGitOpenResolution? resolution, string? err
 local function resolve_open_context(opts, parent_policy)
   local candidate = opts.root
-  if not candidate and opts.path and opts.path:sub(1, 1) == '/' then
-    candidate = vim.fs.dirname(vim.fs.normalize(opts.path))
+  if not candidate and opts.path and Path.is_absolute(opts.path) then
+    candidate = vim.fs.dirname(Path.norm(opts.path))
   end
 
   local explicit = candidate ~= nil or opts.path ~= nil
@@ -123,15 +110,16 @@ local function resolve_open_context(opts, parent_policy)
   if not root then return { init_root = target_dir } end
 
   root = canonical_dir(root)
-  if root == target_dir then return implicit_repository(root) end
+  if Path.key(root) == Path.key(target_dir) then return implicit_repository(root) end
 
   local policy = parent_policy or 'prompt'
   if policy == 'always' then return implicit_repository(root) end
   if policy == 'never' then return { init_root = target_dir } end
 
-  local accepted_root = accepted_parent_roots[target_dir]
-  if accepted_root == root then return implicit_repository(root) end
-  if accepted_root then accepted_parent_roots[target_dir] = nil end
+  local key = Path.key(target_dir)
+  local accepted_root = accepted_parent_roots[key]
+  if accepted_root == Path.key(root) then return implicit_repository(root) end
+  if accepted_root then accepted_parent_roots[key] = nil end
 
   return {
     init_root = target_dir,
@@ -191,7 +179,7 @@ function L.new(deps)
   ---@param target_dir string
   ---@param parent_root string
   function M._remember_parent_repository(target_dir, parent_root)
-    accepted_parent_roots[canonical_dir(target_dir)] = canonical_dir(parent_root)
+    accepted_parent_roots[Path.key(canonical_dir(target_dir))] = Path.key(canonical_dir(parent_root))
   end
 
   ---@param opts? VVGitOpenOpts
@@ -228,7 +216,7 @@ function L.new(deps)
           return false, err
         end
 
-        if root == s.git_root then
+        if Path.key(root) == Path.key(s.git_root) then
           controller._register_on_close(s, opts.on_close)
           controller._set_on_goto_file(s, opts.on_goto_file)
           vim.api.nvim_set_current_tabpage(s.tabpage)
@@ -486,7 +474,7 @@ function L.new(deps)
   ---@param dir string
   function M._follow_external_root(dir)
     if not dir or dir == '' then return end
-    external_root = vim.fs.normalize(dir)
+    external_root = Path.norm(dir)
 
     if not State.has() then return end
     local state = State.get()
@@ -496,7 +484,7 @@ function L.new(deps)
     local cancel = UGit.root_async(external_root, function(root)
       -- 异步窗口期内面板可能已被关掉 / 重开成另一个 state
       if not request:finish() or not State.is_current(state) then return end
-      if not root or root == state.git_root then return end
+      if not root or Path.key(root) == Path.key(state.git_root) then return end
 
       if controller._cancel_command_requests then controller._cancel_command_requests() end
       Discard.cancel()

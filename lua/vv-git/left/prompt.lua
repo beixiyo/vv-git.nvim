@@ -6,6 +6,7 @@
 --   <Esc>/q   取消（normal 模式下 q 才生效；远程会话不绑定 <Esc>，见 remote_esc.lua）
 
 local api = vim.api
+local Path = require('vv-utils.path')
 local Git = require('vv-git.git')
 local RemoteEsc = require('vv-git.remote_esc')
 local Loading = require('vv-utils.loading')
@@ -150,7 +151,7 @@ function M.open(opts)
   local buf = api.nvim_create_buf(false, true)
   local owner = {
     buf = buf,
-    draft_key = vim.fn.sha256(vim.uv.fs_realpath(opts.git_root) or vim.fs.normalize(opts.git_root)),
+    draft_key = vim.fn.sha256(Path.key(vim.uv.fs_realpath(opts.git_root) or opts.git_root)),
     on_cancel = opts.on_cancel,
     cancelled = false,
     closed = false,

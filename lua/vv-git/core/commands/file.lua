@@ -1,5 +1,6 @@
 -- 文件命令：跳转、复制绝对路径和交给系统打开
 
+local Path = require('vv-utils.path')
 local State = require('vv-git.state')
 local Keymaps = require('vv-git.core.keymaps')
 local Subrepo = require('vv-git.subrepo')
@@ -26,7 +27,7 @@ function M.new(context)
       if not root then return end
 
       relpath = view.path
-      abspath = root .. '/' .. relpath
+      abspath = Path.resolve(root, relpath)
       if vim.api.nvim_win_is_valid(cur_win) then
         local cursor = vim.api.nvim_win_get_cursor(cur_win)
         row = cursor[1]
@@ -39,7 +40,7 @@ function M.new(context)
       root = Subrepo.current_root(state, id.root)
       if not root then return end
       relpath = id.node.relpath
-      abspath = root .. '/' .. relpath
+      abspath = Path.resolve(root, relpath)
     end
 
     if context.binary(abspath) then
@@ -99,7 +100,7 @@ function M.new(context)
 
     root = Subrepo.current_root(state, root)
     if not root then return end
-    local abs = vim.fs.normalize(root .. '/' .. relpath)
+    local abs = Path.resolve(root, relpath)
     Editor.copy_path({ path = abs, title = 'vv-git', notify = context.config().yank_notify })
   end)
 
@@ -110,7 +111,7 @@ function M.new(context)
     local root = Subrepo.current_root(state, id.root)
     if not root then return end
 
-    local abspath = vim.fs.normalize(root .. '/' .. id.node.relpath)
+    local abspath = Path.resolve(root, id.node.relpath)
     require('vv-utils.sys').open_default(abspath)
   end)
 

@@ -1,5 +1,6 @@
 -- Git index lock 预检：只检查真实 index 路径，绝不自动删除锁文件
 
+local Path = require('vv-utils.path')
 local M = {}
 
 local STALE_SECONDS = 60
@@ -27,17 +28,13 @@ end
 ---@param root string
 ---@param callback fun(path:string?, err?:string)
 local function resolve_index_path(root, callback)
-  local absolute_root = vim.fs.normalize(vim.fn.fnamemodify(root, ':p'))
+  local absolute_root = Path.resolve(Path.get_cwd(), root)
 
   local function finish(result, allow_fallback)
     if result.code == 0 then
       local path = strip_trailing_newlines(result.stdout)
       if path ~= '' then
-        if vim.fn.isabsolutepath(path) == 1 then
-          callback(vim.fs.normalize(path))
-        else
-          callback(vim.fs.normalize(absolute_root .. '/' .. path))
-        end
+        callback(Path.resolve(absolute_root, path))
         return
       end
     end

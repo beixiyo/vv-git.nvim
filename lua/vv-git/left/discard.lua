@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- Discard confirmation and irreversible operation lifecycle
 
 local Git = require('vv-git.git')
@@ -15,7 +16,7 @@ local scope = Async.scope({ cancel_previous = true })
 ---@param path string
 ---@return boolean
 local function under(name, path)
-  return name == path or name:sub(1, #path + 1) == path .. '/'
+  return Path.relative(path, name) ~= nil
 end
 
 -- discard 在磁盘上还原或删除了文件，让已打开的 buffer 跟上，否则 LSP 会继续以旧内容、已不存在的路径为准：
@@ -26,13 +27,13 @@ end
 ---@param paths string[] 相对 root 的路径
 local function sync_buffers(root, paths)
   for _, relpath in ipairs(paths) do
-    local path = vim.fs.normalize(root .. '/' .. relpath)
+    local path = Path.resolve(root, relpath)
     Fs.close_stale_buffers(path)
 
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
       if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == '' and not vim.bo[buf].modified then
         local name = vim.api.nvim_buf_get_name(buf)
-        if name ~= '' and under(vim.fs.normalize(name), path) then
+        if name ~= '' and under(name, path) then
           -- 必须带 bufnr：不带参数的 checktime 检查全部 buffer，已修改且被还原的 buffer 照样会弹 W12
           -- 关掉 autoread 时 checktime 会弹阻塞的 W11 提示，留给 Neovim 之后自己检查
           pcall(vim.api.nvim_buf_call, buf, function()
@@ -107,7 +108,6 @@ local function verify_groups(groups, cb)
 
   for _, group in ipairs(targets) do
     local req = verify_scope:begin({ key = group.root, mode = 'parallel' })
-    local norm_root = vim.fs.normalize(group.root)
     local cancel_idx = Git.index(group.root, function(fresh)
       if not req:finish() or settled then return end
       if not fresh then
@@ -123,7 +123,7 @@ local function verify_groups(groups, cb)
       local rename_map = fresh.rename_map or {}
       local ita_map = fresh.intent_to_add
       for relpath, exp in pairs(group.expected) do
-        local abs = vim.fs.normalize(norm_root .. '/' .. relpath)
+        local abs = Path.resolve(group.root, relpath)
         local actual_xy = status_map[abs]
         local actual_old = rename_map[abs]
         if ita_map == nil and (exp.intent_to_add or Git.is_intent_to_add_candidate(actual_xy)) then

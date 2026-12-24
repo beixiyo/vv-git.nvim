@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 左栏按键动作：stage / unstage / discard / accept
 -- 文件粒度：直接对单个 relpath 操作
 -- 文件夹粒度：递归收集子树所有 leaf，批量 git 命令
@@ -104,18 +105,14 @@ end
 ---@param relpath string
 ---@return string
 local function abs_path(root, relpath)
-  return vim.fs.normalize(root .. '/' .. relpath)
+  return Path.resolve(root, relpath)
 end
 
 ---@param root string
 ---@param abs string
 ---@return string
 local function rel_path(root, abs)
-  local norm_root = vim.fs.normalize(root)
-  if abs:sub(1, #norm_root + 1) == norm_root .. '/' then
-    return abs:sub(#norm_root + 2)
-  end
-  return abs
+  return Path.relative(root, abs) or abs
 end
 
 -- 根据目标分类构造确认弹窗文案与严重级别（纯 intent-to-add / 纯 discard / 混合）
@@ -192,14 +189,13 @@ local function append_rename_olds(repo, root, staged)
   local rmap = repo and repo.index and repo.index.rename_map
   if not rmap then return end
 
-  local prefix_len = #root + 2
   local extras = {}
 
   for _, p in ipairs(staged) do
-    local old_abs = rmap[root .. '/' .. p]
+    local old_abs = rmap[abs_path(root, p)]
 
     if old_abs then
-      extras[#extras + 1] = (old_abs:sub(1, #root + 1) == root .. '/') and old_abs:sub(prefix_len) or old_abs
+      extras[#extras + 1] = rel_path(root, old_abs)
     end
   end
   vim.list_extend(staged, extras)

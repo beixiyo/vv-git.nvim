@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- FileCompare 请求、session 编排与 latest-wins 意图队列
 local Async = require('vv-utils.async')
 local Git = require('vv-git.git')
@@ -38,13 +39,14 @@ local function resolve_source(ref, opts)
   end
   if not path or path == '' then return nil, 'Cannot compare an unnamed buffer with ' .. ref end
 
-  path = vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
+  path = Path.resolve(Path.get_cwd(), path)
   local root = opts.root and UGit.root(opts.root) or UGit.root(vim.fs.dirname(path))
-  if not root or path:sub(1, #root + 1) ~= root .. '/' then
+  local relative = root and Path.relative(root, path)
+  if not relative or relative == '.' then
     return nil, 'File is not inside a Git repository: ' .. path
   end
   if not vim.api.nvim_buf_is_valid(bufnr)
-      or vim.fs.normalize(vim.api.nvim_buf_get_name(bufnr)) ~= path then
+      or Path.key(vim.api.nvim_buf_get_name(bufnr)) ~= Path.key(path) then
     bufnr = vim.fn.bufadd(path)
     local ok = pcall(vim.fn.bufload, bufnr)
     if not ok or not vim.api.nvim_buf_is_loaded(bufnr) then
@@ -53,7 +55,7 @@ local function resolve_source(ref, opts)
   end
   return {
     root = root,
-    relpath = path:sub(#root + 2),
+    relpath = relative,
     path = path,
     bufnr = bufnr,
     filetype = vim.bo[bufnr].filetype,
@@ -122,7 +124,7 @@ local function on_show(transaction, ref_lines, err)
       and vim.api.nvim_get_current_win() == transaction.owner_win
       and vim.api.nvim_win_get_buf(source_win) == transaction.previous_buf
       and vim.api.nvim_buf_is_valid(source.bufnr)
-      and vim.fs.normalize(vim.api.nvim_buf_get_name(source.bufnr)) == source.path
+      and Path.key(vim.api.nvim_buf_get_name(source.bufnr)) == Path.key(source.path)
   if not owns_pending_source then
     request:dispose()
     view.cleanup(transaction)

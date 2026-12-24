@@ -1,6 +1,7 @@
 -- diff buffer 生命周期：revision scratch、worktree buffer、高亮 attach 与安全清理
 
 local api = vim.api
+local Path = require('vv-utils.path')
 local Git = require('vv-git.git')
 
 local M = {}
@@ -30,7 +31,7 @@ local function create_scratch(lines, root, relpath)
 
   -- 只有此标记存在时 wipe_scratch 才允许删除，避免误删第三方设置为 wipe 的工作区 buffer
   vim.b[buf].vv_git_scratch = true
-  vim.b[buf].vv_git_source_path = vim.fs.normalize(root .. '/' .. relpath)
+  vim.b[buf].vv_git_source_path = Path.resolve(root, relpath)
   return buf
 end
 
@@ -52,7 +53,7 @@ end
 ---@param relpath string
 ---@return integer?
 function M.create_snapshot(root, relpath)
-  local ok, lines = pcall(vim.fn.readfile, vim.fs.normalize(root .. '/' .. relpath))
+  local ok, lines = pcall(vim.fn.readfile, Path.resolve(root, relpath))
   if not ok then return nil end
 
   -- 与 Git.show 的 a 侧一致去掉 CRLF 的 \r，否则 CRLF 文件整篇都会被判为改动
@@ -80,7 +81,7 @@ function M.create_info(lines, source_path)
   api.nvim_set_option_value('filetype', INFO_FILETYPE, { buf = buf })
   vim.b[buf].vv_git_scratch = true
   vim.b[buf].vv_git_binary_info = true
-  vim.b[buf].vv_git_source_path = vim.fs.normalize(source_path)
+  vim.b[buf].vv_git_source_path = Path.norm(source_path)
   return buf
 end
 

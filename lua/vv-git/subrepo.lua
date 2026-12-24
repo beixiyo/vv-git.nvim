@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 子仓库（嵌套 git 仓库 / submodule）扫描与多仓库寻址
 --
 -- 设计要点：
@@ -16,7 +17,7 @@
 local uv = vim.uv or vim.loop
 local UGit = require('vv-utils.git')
 
-local function norm(p) return vim.fs.normalize(p) end
+local norm = Path.norm
 
 local M = {}
 
@@ -93,7 +94,7 @@ end
 ---@param base string  'staged'|'unstaged'|'conflicts'
 ---@return string
 function M.section_id(root, parent_root, base)
-  if not root or root == parent_root then return base end
+  if not root or Path.key(root) == Path.key(parent_root) then return base end
   return root .. '\0' .. base
 end
 
@@ -136,11 +137,11 @@ end
 ---@param root string?  nil / 父根 → 父仓库
 ---@return table?  { root, tree, index, label? }
 function M.repo_of(state, root)
-  if not root or root == state.git_root then
+  if not root or Path.key(root) == Path.key(state.git_root) then
     return { root = state.git_root, tree = state.tree, index = state.index, repo_info = state.repo_info }
   end
   for _, sr in ipairs(state.subrepos or {}) do
-    if sr.root == root then return sr end
+    if Path.key(sr.root) == Path.key(root) then return sr end
   end
   return nil
 end

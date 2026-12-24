@@ -1,12 +1,13 @@
 -- Confirm and remove one worktree while its manager context is current
 
+local Path = require('vv-utils.path')
 local Git = require('vv-git.git')
 local Confirm = require('vv-utils.confirm')
 
 local M = {}
 
 local function same_target(expected, current)
-  return vim.fs.normalize(current.path) == expected.path
+  return Path.key(current.path) == expected.key
       and current.branch == expected.branch
       and current.head == expected.head
       and (current.detached == true) == expected.detached
@@ -17,7 +18,7 @@ end
 ---@param refresh fun()
 ---@param context {is_active:fun():(boolean), begin:fun():(vv-utils.async.Request), start_loading?:fun():function}
 function M.run(root, wt, refresh, context)
-  if wt.is_main or vim.fs.normalize(wt.path) == vim.fs.normalize(root) then
+  if wt.is_main or Path.key(wt.path) == Path.key(root) then
     vim.notify('[vv-git] The current or main worktree cannot be removed', vim.log.levels.WARN)
     return
   end
@@ -27,7 +28,7 @@ function M.run(root, wt, refresh, context)
   end
 
   local expected = {
-    path = vim.fs.normalize(wt.path),
+    key = Path.key(wt.path),
     branch = wt.branch,
     head = wt.head,
     detached = wt.detached == true,
@@ -55,7 +56,7 @@ function M.run(root, wt, refresh, context)
       local target
 
       for _, current in ipairs(worktrees) do
-        if vim.fs.normalize(current.path) == expected.path then target = current; break end
+        if Path.key(current.path) == expected.key then target = current; break end
       end
 
       if not target or not same_target(expected, target) then

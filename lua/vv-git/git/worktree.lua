@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- Git linked worktree 查询与管理
 
 local Operations = require('vv-git.git.operations')
@@ -35,7 +36,7 @@ function M.worktree_list(root, cb)
           local key, val = line:match('^(%S+)%s*(.*)$')
           if key == 'worktree' then
             flush()
-            cur = { path = vim.fs.normalize(val), is_main = #list == 0 }
+            cur = { path = Path.norm(val), is_main = #list == 0 }
           elseif cur then
             if key == 'HEAD' then
               cur.head = val

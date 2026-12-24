@@ -8,6 +8,7 @@
 --   xy            - 原始 porcelain 状态码（仅 leaf file）
 --   letter        - 展示用状态字母（A/M/D/R/?/!）
 
+local Path = require('vv-utils.path')
 local Git = require('vv-git.git')
 
 local M = {}
@@ -84,16 +85,9 @@ function M.build(status_map, git_root)
   local unstaged = new_root()
   local conflicts = new_root()
 
-  local prefix_len = #git_root + 2 -- '/' + 1
   for abspath, xy in pairs(status_map) do
-    -- abspath 形如 /repo/src/foo.ts，取 src/foo.ts
-    local relpath
-    if abspath:sub(1, #git_root + 1) == git_root .. '/' then
-      relpath = abspath:sub(prefix_len)
-    else
-      relpath = abspath
-    end
-    if relpath == '' then goto continue end
+    local relpath = Path.relative(git_root, abspath)
+    if not relpath or relpath == '.' then goto continue end
 
     -- 忽略嵌套的 git 仓库（同 VSCode 行为：不对未跟踪的子仓库进行状态展示）
     if xy == '??' then

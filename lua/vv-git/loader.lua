@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 索引加载：调 git 拿 status → 构建 tree → 渲染左栏
 -- 抽出此层避免 init.lua ↔ actions.lua 经 M._reload_index 绕回来的循环依赖
 
@@ -210,7 +211,7 @@ local function build_subrepos(state, subroots, indexes, is_subroot, infos, paren
     local sita = idx and idx.intent_to_add and strip_subroots(idx.intent_to_add, is_subroot) or nil
     state.subrepos[#state.subrepos + 1] = {
       root = sr,
-      label = sr:sub(#parent_root + 2), -- 相对父根：'nested' / 'nested/deep'
+      label = Path.relative(parent_root, sr) or sr,
       branch = infos[sr] and infos[sr].branch or nil,
       repo_info = infos[sr],
       tree = Tree.build(smap, sr),

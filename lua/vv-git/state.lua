@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- 全局单例状态（仿 diffview 的"专属 tabpage"模型，一次只能有一个 vv-git 视图）
 --
 -- state.tabpage   = vv-git 独占的 tabpage id
@@ -80,7 +81,7 @@ function M.root_generation(state) return rawget(state, '_root_generation') or 0 
 ---@param root string?
 ---@return boolean changed
 function M.set_root(state, root)
-  if state.git_root == root then return false end
+  if state.git_root == root or (root and state.git_root and Path.key(state.git_root) == Path.key(root)) then return false end
   state.git_root = root
   state._root_generation = M.root_generation(state) + 1
   -- 换仓库后旧快照描述的是另一个仓库，必须作废，否则新根的首次刷新可能被误判为「无变化」

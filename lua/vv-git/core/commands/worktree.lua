@@ -1,3 +1,4 @@
+local Path = require('vv-utils.path')
 -- worktree 命令：在同一 vv-git tab 中原子切换仓库上下文
 
 local State = require('vv-git.state')
@@ -18,8 +19,8 @@ function M.new(context)
       local Worktree = require('vv-git.worktree')
 
       Worktree.open_manager(state, function(wt)
-        local target = vim.fs.normalize(wt.path)
-        if target == state.git_root then
+        local target = Path.norm(wt.path)
+        if Path.key(target) == Path.key(state.git_root) then
           vim.notify('[vv-git] Already on this worktree', vim.log.levels.INFO)
           return
         end
