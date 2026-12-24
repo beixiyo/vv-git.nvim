@@ -1,24 +1,32 @@
 <div align="center">
   <h1>vv-git.nvim</h1>
   <p><a href="./README.md">English</a> | 中文</p>
-  <img src="https://github.com/beixiyo/vv-git.nvim/releases/download/assets-2026-07-25/vv-git.png" alt="vv-git 演示" width="900" />
-  <img src="https://github.com/beixiyo/vv-git.nvim/releases/download/assets-2026-07-25/vv-git-conflict.png" alt="冲突解决" width="900" />
-  <img src="https://github.com/beixiyo/vv-git.nvim/releases/download/assets-2026-07-25/vv-git-help.png" alt="快捷键帮助" width="900" />
-  <p>想要我的 Neovim 配置？查看 <a href="https://github.com/beixiyo/dotfiles">dotfiles</a></p>
-  <em>VSCode 风格 git diff 双栏视图 — 专属 tab 隔离、自动折叠未改动代码</em>
+  <p><em>VSCode 风格 Git Diff 双栏视图 — 专属 Tab 隔离、自动折叠未改动代码与双栏图片对比</em></p>
   <p>
     <img src="https://img.shields.io/badge/Neovim-0.10+-57A143?style=flat-square&logo=neovim&logoColor=white" alt="Requires Neovim 0.10+" />
     <img src="https://img.shields.io/badge/Lua-2C2D72?style=flat-square&logo=lua&logoColor=white" alt="Lua" />
   </p>
+
+  <table>
+    <tr>
+      <td><img src="https://github.com/beixiyo/vv-git.nvim/releases/download/assets-2026-07-25/vv-git.png" alt="双栏 Git Diff" width="440" /></td>
+      <td><img src="https://github.com/beixiyo/vv-git.nvim/releases/download/assets-2026-12-24/image-diff.jpg" alt="双栏图片对比" width="440" /></td>
+    </tr>
+    <tr>
+      <td><img src="https://github.com/beixiyo/vv-git.nvim/releases/download/assets-2026-07-25/vv-git-conflict.png" alt="冲突解决" width="440" /></td>
+      <td><img src="https://github.com/beixiyo/vv-git.nvim/releases/download/assets-2026-12-24/help-panel.png" alt="快捷键帮助" width="440" /></td>
+    </tr>
+  </table>
+
+  <p>完整 Neovim 配置：<a href="https://github.com/beixiyo/dotfiles">dotfiles</a></p>
 </div>
 
 ---
 
 ## 依赖
 
-- [Git](https://github.com/git/git) — 必须，用于状态、diff、暂存、提交、分支、远程与 worktree 操作
-- [vv-utils.nvim](https://github.com/beixiyo/vv-utils.nvim) — 必须，提供共享 Git 解析、文件系统与 UI 工具
-- [vv-icons.nvim](https://github.com/beixiyo/vv-icons.nvim) — 必须，提供面板、帮助和 worktree 图标
+- **必须**：Neovim 0.10+、[Git](https://github.com/git/git)、[vv-utils.nvim](https://github.com/beixiyo/vv-utils.nvim)、[vv-icons.nvim](https://github.com/beixiyo/vv-icons.nvim)
+- **可选（内联与双栏图片对比）**：**Kitty** 或 **Ghostty** 终端（tmux 内需 `allow-passthrough on|all` + `*:RGB`）。PNG 零外部工具原生直出；其他格式自动挑选首个已安装 CLI（`resvg` / `rsvg-convert` / `magick` / `ffmpeg` / macOS `sips`），非支持终端静默降级为属性页。
 
 ## 安装
 
@@ -27,224 +35,216 @@
   'beixiyo/vv-git.nvim',
   dependencies = { 'beixiyo/vv-utils.nvim', 'beixiyo/vv-icons.nvim' },
   cmd = {
-    'VVGit', 'VVGitClose', 'VVGitToggle', 'VVGitTogglePanel', 'VVGitRefresh',
-    'VVGitCompare', 'VVGitCompareRef', 'VVGitCompareRefs', 'VVGitCompareFile',
-    'VVGitCompareStop', 'VVGitCommitShow', 'VVGitWorktree', 'VVGitPublish',
-    'VVGitShow', 'VVGitSubrepoDepth', 'VVGitLoad',
+    'VVGit', 'VVGitClose', 'VVGitToggle', 'VVGitTogglePanel', 'VVGitToggleImage',
+    'VVGitRefresh', 'VVGitCompare', 'VVGitCompareRef', 'VVGitCompareRefs',
+    'VVGitCompareFile', 'VVGitCompareStop', 'VVGitCommitShow', 'VVGitWorktree',
+    'VVGitPublish', 'VVGitShow', 'VVGitSubrepoDepth', 'VVGitLoad',
   },
   ---@type VVGitOpts
-  opts = {
-    width = 30,                        -- 左栏宽度
-    parent_repository = 'prompt',      -- cwd 位于祖先仓库内时提示选择（always/never）
-    single_col_threshold = 120,        -- 窗口列数 < 此值时降级为单栏 + inline diff
-    keymap_toggle_panel = '<leader>b', -- 切换左栏显示，仅 vv-git 内生效（false 禁用）
-    keymap_select = '<Tab>',           -- 切换当前文件选中状态（多选）
-    keymap_next_file = '<C-j>',        -- diff buffer 内切换到下一个文件（false 禁用）
-    keymap_prev_file = '<C-k>',        -- diff buffer 内切换到上一个文件（false 禁用）
-    fold_unchanged = true,             -- 折叠未改动代码
-    fold_staged = false,               -- 打开面板时默认折叠 Staged Changes section（仅此一层）
-    diff_fill = ' ',                   -- diff 空行填充符（Vim 默认 '-'）
-    preview = true,                    -- 光标移动到文件行时自动刷新右侧 diff
-    directory_preview = true,          -- 光标移动到目录行时显示该目录的变更文件数与状态分布
-    inline_diff_max_lines = 10000,     -- 单栏 inline diff 最大行数（超过跳过高亮）
-    diff_ratio = { 4, 6 },            -- 双栏 a_win:b_win 宽度比例（不填则 50:50）
-    conflict_result_ratio = 0.5,       -- 三栏冲突视图底部 result/worktree 高度比例
-  },
+  opts = {},
 }
 ```
 
 ## 配置
 
-| 选项 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `width` | `integer` | `30` | 左栏宽度；手动调整后跨会话持久化 |
-| `parent_repository` | `'prompt' \| 'always' \| 'never'` | `'prompt'` | 隐式打开时如何处理 cwd/explorer 目录之外的祖先仓库；`prompt` 的选择在当前 Neovim 会话中按目录记忆 |
-| `single_col_threshold` | `integer` | `120` | 低于此窗口宽度时使用单栏 diff |
-| `keymap_toggle_panel` | `string \| false` | `'<leader>b'` | 切换左栏显示，只在 vv-git 的面板与 diff buffer 内生效；`false` 禁用 |
-| `fold_unchanged` | `boolean` | `true` | 默认折叠未改动代码 |
-| `fold_staged` | `boolean` | `false` | 打开时折叠父仓库的 Staged Changes |
-| `diff_fill` | `string` | `' '` | diff 空行填充符 |
-| `preview` | `boolean` | `true` | 移动左栏光标时刷新 diff |
-| `directory_preview` | `boolean` | `true` | 预览目录的变更统计；依赖 `preview` |
-| `auto_refresh` | `boolean` | `true` | BufEnter / FocusGained 时刷新 Git 状态 |
-| `preview_debounce_ms` | `integer` | `150` | 预览防抖毫秒数；`0` 禁用防抖 |
-| `inline_diff_max_lines` | `integer` | `10000` | 单栏 inline diff 的最大行数 |
-| `worktree_preview` | `'buffer' \| 'snapshot' \| fun(ctx): ('buffer' \| 'snapshot')` | `'snapshot'` | 预览工作区文件时右侧用什么 buffer，见下方「工作区预览」 |
-| `snapshot_promote_ms` | `integer \| false` | `400` | 快照预览停留该毫秒数后自动换成真实 buffer，焦点留在左栏；`false` 只在进入右侧窗口时替换 |
-| `right_click` | `string \| false` | `'toggle_stage'` | 右键 action；`false` 禁用 |
-| `yank_notify` | `boolean` | `false` | `Y`（或设为 `yank_abs_path` 的右键）复制路径成功后是否提示；剪贴板出错始终报错 |
-| `diff_ratio` | `number[]` | `{ 5, 5 }` | 双栏 a_win:b_win 宽度比例 |
-| `conflict_result_ratio` | `number` | `0.5` | 冲突视图 result 窗口高度比例（`0.1`~`0.9`） |
-| `diff_nowrap` | `boolean` | `false` | diff 视图强制关闭折行 |
-| `highlights` | `table` | `nil` | 覆盖任意 `VVGit*` 高亮组 |
-| `before_open` | `fun(): fun()?` | `nil` | 打开前执行；可返回关闭后的恢复函数 |
-| `keymap_select` | `string` | `'<Tab>'` | 切换当前行选中状态（多选）；目录节点忽略 |
-| `keymap_next_file` | `string \| false` | `'<C-j>'` | diff 中切换到下一个文件 |
-| `keymap_prev_file` | `string \| false` | `'<C-k>'` | diff 中切换到上一个文件 |
-| `select_move_down` | `boolean` | `true` | 切换选中后下移光标 |
-| `mappings` | `table<string, fun(state)>` | `{}` | 新增或覆盖左栏映射 |
-| `binary.intercept` | `boolean` | `true` | 拦截二进制文件并使用系统程序打开 |
-| `binary.extensions` | `table<string, boolean>` | 内置列表 | 二进制扩展名覆盖；使用合并语义 |
-| `subrepo.depth` | `integer` | `0` | 子仓库扫描深度；`0` 禁用 |
-| `subrepo.respect_gitignore` | `boolean` | `false` | 发现时是否跳过被父仓库 `.gitignore` 的目录 |
-| `subrepo.prune` | `string[]` | 内置列表 | 不扫描的目录名；使用覆盖语义 |
-| `subrepo.scan_worktrees` | `boolean` | `false` | 是否将 linked worktree 作为子仓库扫描 |
-| `worktree.path` | `fun(root, branch): string` | `<root>/.worktrees/<branch-short>` | 新建 worktree 的路径策略 |
-
-## 配置示例
+所有选项及默认值（`image` 支持直接写 `false` 禁用）：
 
 ```lua
+---@type VVGitOpts
 opts = {
-  subrepo = {
-    depth = 1,                  -- 从 cwd 向下扫 1 层找子仓库
-    respect_gitignore = false,  -- 默认；HOME-as-repo 必须 false 才看得到 ~/code 等被 ignore 的项目
-    -- prune 是数组，覆盖语义：传了就整体替换默认（默认已含 node_modules / .cache /
-    -- .local / .cargo 等缓存目录）。想在默认基础上加目录，需把默认项一并列出
-    prune = { 'node_modules', '.cache', '.local', '.cargo', 'my_huge_dir' },
-  },
+  width = 30,                        -- 左栏宽度（手动 resize 后由 vv-utils.state 持久化）
+  parent_repository = 'prompt',      -- cwd 位于祖先仓库内时的处理：'prompt' | 'always' | 'never'
+  single_col_threshold = 120,        -- 窗口列数 < 此值时降级为单栏 + inline diff
+  diff_ratio = { 5, 5 },             -- 双栏 a_win:b_win 宽度比例（如 { 4, 6 }）
+  conflict_result_ratio = 0.5,       -- 冲突视图底部 result 窗口高度比例（0.1~0.9）
+  fold_unchanged = true,             -- 默认折叠未改动代码
+  fold_staged = false,               -- 打开面板时折叠父仓库的 Staged Changes
+  diff_fill = ' ',                   -- diff 空行填充符（Vim 默认 '-'）
+  diff_nowrap = false,               -- diff 视图强制关闭折行
+  preview = true,                    -- 左栏移动光标时自动刷新右侧 diff
+  directory_preview = true,          -- 光标停在目录行时显示变更统计与状态分布
+  preview_debounce_ms = 150,         -- 预览防抖毫秒数（0 = 不防抖）
+  auto_refresh = true,               -- BufEnter / FocusGained 时自动刷新 Git 状态
+  inline_diff_max_lines = 10000,     -- 单栏 inline diff 最大行数
+  worktree_preview = 'snapshot',     -- 'snapshot' | 'buffer' | fun(ctx): ('buffer' | 'snapshot')
+  snapshot_promote_ms = 400,         -- 快照停留该毫秒数后自动换为真实 buffer（false = 仅进入右侧时替换）
+  right_click = 'toggle_stage',      -- 左栏右键 action（false 禁用）
+  yank_notify = false,               -- `Y` / 右键复制路径后是否弹出通知
+  select_move_down = true,           -- <Tab> 多选后自动下移一行
+  keymap_toggle_panel = '<leader>b', -- 切换左栏显示，仅 vv-git 内生效（false 禁用）
+  keymap_select = '<Tab>',           -- 左栏多选切换键
+  keymap_next_file = '<C-j>',        -- diff buffer 内切到下一个文件（false 禁用）
+  keymap_prev_file = '<C-k>',        -- diff buffer 内切到上一个文件（false 禁用）
+  highlights = nil,                  -- 可选表，覆盖任意 `VVGit*` 高亮组
+  before_open = nil,                 -- 可选 fun(): fun()? 打开前钩子（可返回关闭恢复函数）
+  mappings = {},                     -- 新增或覆盖左栏映射：{ key = fun(state) }
+  revision_mappings = {},            -- 新增或覆盖只读 revision/index buffer 的映射
+
   binary = {
-    extensions = { png = false, jpg = false, jpeg = false },
+    intercept = true,                -- 拦截二进制文件显示属性页；按 'o' 用系统默认程序打开
+    extensions = {},                 -- 与内置二进制扩展名合并（设 false 放行）
   },
-  highlights = {
-    VVGitDiffAdd = { bg = '#1a3a1a' },
-    VVGitDiffAddAsDelete = { bg = '#4a1a1a' },
+
+  image = {
+    enabled = true,                  -- Kitty / Ghostty 内联渲染与双栏 Before/After 图片对比
+    max_size_mb = 20,                -- 单侧自动提取 Blob、转码与渲染的最大体积（MiB）
+    max_width = false,               -- 单侧最大列数（false = 跟随分屏可用内宽）
+    max_height = false,              -- 单侧最大行数（false = 跟随分屏可用高度）
+    zoom = true,                     -- 点击图片弹 90% 放大浮窗（或传 { min_scale = 1.0, max_scale = 5.0 }）
   },
+
+  subrepo = {
+    depth = 0,                       -- 嵌套子仓库扫描深度（0 禁用）
+    respect_gitignore = false,       -- HOME-as-repo 需保持 false，避免屏蔽被忽略的子仓库
+    scan_worktrees = false,          -- 是否将 linked worktree 视为子仓库
+    prune = { ... },                 -- 覆盖语义！传入会整体替换内置跳过目录列表
+  },
+
   worktree = {
-    path = function(root, branch)
-      return vim.fs.joinpath(root, '.worktrees', branch)
+    path = function(root, branch)    -- 默认：<root>/.worktrees/<branch-short>
+      return vim.fs.joinpath(root, '.worktrees', branch:match('/([^/]+)$') or branch)
     end,
   },
 }
 ```
 
-`subrepo.prune` 使用覆盖语义；`binary.extensions` 和 `highlights` 使用合并语义
+## 功能与配置示例
 
-### 工作区预览
+<details>
+<summary><strong>图片预览与双栏图片对比</strong> — Kitty 图形协议、放大浮窗与 SVG 切换</summary>
 
-- `'buffer'`：右侧直接加载真实文件，LSP 等立即可用，但每次 j/k 都会触发完整加载
-- `'snapshot'`（默认）：浏览时显示只读快照，不挂 LSP；光标进入右侧时换成真实 buffer。已加载的文件、冲突 result 窗口始终用真实 buffer
-- `snapshot_promote_ms`（默认 `400`）：光标停留该时长后自动换成真实 buffer，浏览时也能看到诊断
-- 传函数可按文件决定：
+- **双栏 Before / After 对比**：修改图片时按 OID 异步提取历史 Git Blob，经 Kitty 图形协议（`U+10EEEE`）双栏并排渲染 `Before (index / ref)` 与 `After (worktree / ref)`。PNG 原生直出；非 PNG 异步转码缓存（SVG：`resvg` → `rsvg-convert` → `magick`/`convert`；WebP/AVIF：`magick`/`convert` → `ffmpeg`；JPEG/GIF/BMP/TIFF/ICO：`magick`/`convert` → `ffmpeg` → macOS `sips`；PSD/HEIC：`magick`/`convert`）。
+- **交互放大与 SVG 切换**：点击单栏或双栏图片弹出 90% 居中放大浮窗（滚轮/`+`/`-` 缩放、拖拽/`hjkl` 平移、`0` 重置、`q`/`<Esc>` 关闭）。按 `gi`（或 `:VVGitToggleImage`）在 XML 文本 Diff 与矢量图对比间切换。
 
 ```lua
-worktree_preview = function(ctx) -- { root, path, abspath, section, xy, size? }
-  return (ctx.size or 0) > 200 * 1024 and 'snapshot' or 'buffer'
-end
+opts = {
+  image = { max_size_mb = 20, zoom = { min_scale = 1.0, max_scale = 5.0 } },
+  -- image = false, -- 关闭图片渲染，仅保留属性页
+  binary = {
+    extensions = { png = false, jpg = false, jpeg = false }, -- 放行给外部插件
+  },
+}
 ```
 
-## 插件集成
+</details>
 
-- `vv-scrollbar.nvim`：普通 diff 显示 staged / unstaged 双轨；冲突视图只在上方右侧 theirs diff 显示单轨 `U`，底部 Result 不重复显示
-- `vv-statuscol.nvim`：diff/result 窗口自动隐藏重复的 Git 双轨
+<details>
+<summary><strong>工作区预览、子仓库、高亮与插件集成</strong></summary>
+
+- **工作区预览（`worktree_preview`）**：默认 `'snapshot'` 浏览时渲染只读快照、不挂 LSP，停留 `snapshot_promote_ms`（400ms）或进入右侧窗口后自动换为真实 buffer；`'buffer'` 立即加载真实文件；冲突 Result 窗口始终用真实 buffer。
+- **插件集成**：`vv-scrollbar.nvim` 显示 staged/unstaged 双轨（冲突视图仅 theirs 单轨 `U`）；`vv-statuscol.nvim` 自动隐藏 diff 窗口重复的 Git 双轨。
+
+```lua
+opts = {
+  -- 按文件动态选择快照或真实 buffer
+  worktree_preview = function(ctx) -- { root, path, abspath, section, xy, size? }
+    return (ctx.size or 0) > 200 * 1024 and 'snapshot' or 'buffer'
+  end,
+  subrepo = {
+    depth = 1,
+    respect_gitignore = false,
+    -- 覆盖语义：若需保留默认跳过项需一并列出
+    prune = { 'node_modules', '.cache', '.local', '.cargo', 'my_huge_dir' },
+  },
+  highlights = {
+    VVGitDiffAdd = { bg = '#1a3a1a' },
+    VVGitDiffAddAsDelete = { bg = '#4a1a1a' },
+  },
+}
+```
+
+</details>
 
 ## 快捷键
 
-当 `:VVGit` 从不属于任何 Git 仓库的 cwd 打开时，面板会进入初始化空状态。若 cwd 只属于工作区之外的祖先仓库，默认的 `parent_repository='prompt'` 会同时显示 `p` 打开祖先仓库和 `i` 在当前目录初始化；被祖先仓库忽略时默认光标落在 `i`，否则落在 `p`。两项均可用对应快捷键或 `<CR>` 执行，并在同一个 tab 中进入正常仓库视图。选择 `p` 后会按 cwd 记住本次 Neovim 会话，关闭再打开不重复询问；重启 Neovim 后恢复提示。显式传入的无效 `root`/`path` 仍会被拒绝
+<details>
+<summary><strong>左栏面板键位</strong>（在面板内按 <code>g?</code> 可随时查看帮助）</summary>
 
-左栏面板内生效：
-
-| 键 | 说明 |
-|------|------|
-| `i` | 将当前 cwd 初始化为 Git 仓库（非仓库或祖先仓库决策页） |
-| `p` | 打开工作区之外的祖先 Git 仓库（仅在祖先仓库决策页；正常仓库中仍为 push） |
-| `gf` | 跳转到文件 |
-| `Y` | 复制文件绝对路径 |
-| `<Tab>` | 切换当前文件选中（多选；目录忽略，可配置 `keymap_select`） |
-| `<Esc>` | 选中非空时清空选中；否则关闭面板 |
-| `j` / `k` / `↓` / `↑` | 跳到下/上一个可选项（`<C-n>`/`<C-p>` 同义；方向键等同 `j`/`k`） |
-| `<CR>` / `l` / `→` | 决策页：执行当前选项；文件：打开 diff；目录/**section 标题**：展开/折叠（`→` 同 `l`） |
-| `o` | 系统工具打开：文件→默认程序，目录→文件管理器 |
-| `X` | 按文件类型执行：解析运行器后确认，在底部分屏终端运行（仅文件节点） |
-| `h` / `←` | 折叠当前节点；子文件折到父目录；**最外层文件 / section 标题**上则折叠整个 section（Staged / Changes / Merge Conflicts）并归位标题行（`←` 同 `h`） |
-| `zR` | 焦点留在左侧面板，切换右侧当前 diff 的全部折叠 / 全部展开 |
-| `-` | 单选：切换 stage/unstage；**多选**：批量 stage/unstage |
-| `d` | 单选—staged: unstage；unstaged: discard（确认）；**多选**：同单选规则批量执行 |
-| `c` | 提交（commit） |
-| `p` | 推送（push） |
-| `P` | 拉取（pull） |
-| `u` | 发布当前分支：已有 upstream 时提示使用 `p`；有 `origin` 时直接 `push -u`；只有一个其它 remote 时使用该 remote；多个 remote 时选择；没有 remote 时只输入 URL，自动添加 `origin` 并发布 |
-| `<C-e>` | 向下滚动 diff |
-| `<C-y>` | 向上滚动 diff |
-| `]c` / `[c` | 跳到右侧 diff 的下/上一个 chunk 并居中（在左侧面板即可驱动，无需进入 diff 窗口） |
-| `gc` | 查看 commit 本身的 diff：选分支 → 选 commit，展示该 commit 引入的变更（`commit^..commit`） |
-| `gw` | Worktree 管理：浮窗内创建、切换、删除和刷新 worktree（`:VVGitWorktree` 等价） |
-| `H` | 与 HEAD 比较：选分支 → 选 commit，展示 `commit..HEAD` 的差异 |
-| `g?` | 显示帮助 |
-
-右侧 diff 窗口内生效（普通 diff、ours、theirs、Result 都会安装）：
+在非 Git 目录打开 `:VVGit` 会进入初始化提示（`i`）；若 cwd 位于祖先仓库内，默认 `parent_repository = 'prompt'` 提供 `p`（打开祖先仓库，按目录记住当前会话）或 `i`（当前目录初始化）。
 
 | 键 | 说明 |
-|------|------|
+|---|---|
+| `<CR>` / `l` / `→` | 打开 diff / 展开收起目录或 section / 执行决策页选项 |
+| `h` / `←` | 折叠当前节点、退回父目录或折叠整个顶层 section |
+| `j` / `k` / `↓` / `↑` | 下/上一个可选项（`<C-n>` / `<C-p>` 同义） |
+| `<Tab>` | 切换多选（仅文件；`keymap_select`） |
+| `<Esc>` | 清空选区，或关闭面板 |
+| `-` | 切换 stage / unstage（支持多选批量） |
+| `d` | staged 为 unstage；unstaged 为确认后 discard（支持批量） |
+| `c` / `p` / `P` / `u` | Commit / Push / Pull / Publish 分支（自动选 `origin` 或输入 URL） |
+| `i` / `p`（决策页） | 初始化当前目录为 Git 仓库 / 打开祖先仓库 |
+| `gf` / `Y` | 跳转到文件 / 复制绝对路径 |
+| `o` / `X` | 系统默认程序打开 / 在分屏终端执行文件 |
+| `zR` | 焦点留在左栏，切换右侧 diff 全部折叠/展开 |
+| `<C-e>` / `<C-y>` | 向下/向上滚动右侧 diff |
+| `]c` / `[c` | 从左栏驱动跳到右侧下/上一个 diff chunk |
+| `gc` / `H` | 选分支 → 选 commit 查看单提交变更（`commit^..commit`）或与 HEAD 对比（`commit..HEAD`） |
+| `gw` | 打开 Worktree 管理浮窗（`:VVGitWorktree`） |
+| `gi` | 切换 `.svg` 视图（XML 文本 Diff ↔ 矢量图对比；亦可用 `:VVGitToggleImage`） |
+| `<` / `>` | 冲突视图：整文件级接受 ours / theirs |
+| `g?` | 打开键位帮助浮窗 |
+
+</details>
+
+<details>
+<summary><strong>右侧 Diff 与冲突窗口键位</strong></summary>
+
+在普通 diff、ours、theirs、Result 窗口均生效（底部 Result 为真实工作区文件，可直接编辑 `:w` 保存）：
+
+| 键 | 说明 |
+|---|---|
 | `q` / `<Esc>` | 关闭右侧视图 |
-| `gf` | 跳转到文件 |
-| `-` | 切换当前文件 stage/unstage |
-| `]c` / `[c` | 跳到下/上一个 chunk 并居中 |
-| `<C-j>` / `<C-k>` | 切换到左栏的下/上一个文件（`keymap_next_file` / `keymap_prev_file`） |
+| `gf` / `-` | 跳转到文件 / 切换 stage-unstage |
+| `]c` / `[c` | 下/上一个 diff chunk 并居中 |
+| `<C-j>` / `<C-k>` | 切换到左栏下/上一个文件（`keymap_next_file` / `keymap_prev_file`） |
+| `gi` | 只读窗口中切换 `.svg` 文本与矢量图对比（可编辑窗口用 `:VVGitToggleImage`） |
 | `z*` | 原生折叠命令透传（`za`、`zR`、`zM` 等） |
-| `<` / `>` | **冲突视图**：在 Result 窗口按键时接受光标所在的冲突块，光标在块外则先移动到最近的块；在 ours / theirs 窗口按键时接受离 Result 光标最近的块。每次接受都会自动写盘，解决最后一块后自动 `git add` |
-| `=` | **冲突视图**：两侧都保留，ours 段在前、theirs 段在后，等价于 `git merge-file --union`。适合两边各自追加了独立内容的冲突；两边改同一条语句时会留下重复行，需要再手工清理 |
-| `g?` | 显示当前 buffer 的键位帮助；冲突视图中 Conflict 分类排在最前 |
+| `<` / `>` | **冲突视图**：接受 ours / theirs 冲突块（自动写盘，最后一块自动 `git add`） |
+| `=` | **冲突视图**：保留双方内容（等价 `git merge-file --union`） |
+| `g?` | 显示当前 buffer 的键位帮助 |
 
-冲突视图中，左栏的 `<` / `>` 是整文件级接受；三窗右下方 Result 是真实工作区文件，也可以直接编辑后 `:w`。窄屏单栏冲突不提供 hunk 级 `<` / `>`，请使用左栏整文件接受
+</details>
 
 ## 公开接口
 
-### 用户命令
+<details>
+<summary><strong>用户命令、Lua API 与外部事件</strong></summary>
 
-| 分类 | 命令 |
-|------|------|
-| 面板 | `:VVGit`、`:VVGitClose`、`:VVGitToggle`、`:VVGitTogglePanel`、`:VVGitRefresh` |
-| 选择器 | `:VVGitCompare`、`:VVGitCommitShow`、`:VVGitWorktree` |
-| Revision | `:VVGitShow <ref>`、`:VVGitCompareRef <ref>`、`:VVGitCompareRefs <from> <to>`、`:VVGitCompareFile <ref>`、`:VVGitCompareStop` |
-| Git 操作 | `:VVGitPublish` |
-| 配置 / 加载 | `:VVGitSubrepoDepth [n]`、`:VVGitLoad`（仅作为 lazy-load 入口） |
+**命令**
+- **面板**：`:VVGit` · `:VVGitClose` · `:VVGitToggle` · `:VVGitTogglePanel` · `:VVGitToggleImage` · `:VVGitRefresh`
+- **选择器**：`:VVGitCompare` · `:VVGitCommitShow` · `:VVGitWorktree`
+- **Revision**：`:VVGitShow <ref>` · `:VVGitCompareRef <ref>` · `:VVGitCompareRefs <from> <to>` · `:VVGitCompareFile <ref>` · `:VVGitCompareStop`
+- **其他**：`:VVGitPublish` · `:VVGitSubrepoDepth [n]` · `:VVGitLoad`
 
-### Lua API
+**Lua API**（`_` 开头均为内部实现）：
 
 ```lua
 local git = require('vv-git')
 
-git.setup(opts, deps?)               -- deps.state：可选的面板宽度状态句柄，默认注册 `vv-git/panel`
-git.get_config()                     -- 返回解析后配置的副本
-git.open({ root?, path?, on_ready?, on_error?, on_close? })
-git.close()
-git.toggle()
-git.toggle_panel()
-git.refresh()
-git.is_open()
-git.get_context()
+git.setup(opts, deps?) -- deps.state：可选面板宽度句柄（默认 `vv-git/panel`）
+git.get_config()       -- 返回解析后配置的副本
+git.open({
+  root = '/path/to/repo',               -- 仓库或子目录（默认 cwd）
+  path = 'src/main.lua',                -- 相对或绝对路径
+  on_ready = function(ctx) end,
+  on_error = function(msg) end,
+  on_close = function(ctx) end,
+  on_goto_file = function(ctx) end,     -- 可选：接管 `gf`
+})
+git.close() ; git.toggle() ; git.toggle_panel() ; git.refresh()
+git.is_open() ; git.get_context()
 
 git.show_commit(ref, opts?)
 git.compare_with_head(ref, opts?)
 git.compare_refs(from_ref, to_ref, opts?)
-git.compare_file(ref, opts?)
+git.compare_file(ref, opts?)            -- 亦支持 `bufnr`
 git.stop_compare()
 
-git.get_subrepo_depth()
-git.set_subrepo_depth(n)
-git.get_node_path()
-git.get_target_paths()
-git.get_node_dir()
+git.get_subrepo_depth() ; git.set_subrepo_depth(n)
+git.get_node_path() ; git.get_target_paths() ; git.get_node_dir()
 ```
 
-`open` 与面板 revision API 的 `opts` 支持：
-
-```lua
-{
-  root = '/path/to/repo',            -- 仓库或仓库内目录；默认从 cwd 探测
-  path = 'src/main.lua',             -- 仓库内相对路径或绝对路径
-  on_ready = function(context) end,  -- 面板 / revision 数据就绪
-  on_error = function(message) end,
-  on_close = function(context) end,  -- 整个 vv-git tab 关闭时触发
-  on_goto_file = function(context) end, -- 可选：接管 gf；省略时关闭 vv-git 并编辑文件
-}
-```
-
-`get_context()` 与回调返回稳定快照。传入 `on_goto_file` 后，由调用方负责打开文件；`compare_file` 还接受 `bufnr`
-
-所有 `_` 开头的字段和方法都是内部实现，不属于公开 API，外部调用方不应依赖
-
-### 外部事件
+**外部事件**：索引刷新后广播 `User VVGitStatusChanged`（`args.data.root`），并监听 `User VVExplorerRootChanged`（`{ root = '/path/to/dir' }`）。
 
 ```lua
 vim.api.nvim_create_autocmd('User', {
@@ -255,21 +255,19 @@ vim.api.nvim_create_autocmd('User', {
 })
 ```
 
-仓库索引刷新后触发 `User VVGitStatusChanged`。diff buffer 经 `vv-utils.git.set_diff_source` 声明自己的 Git 来源，供状态列等插件为它计算行级标记。vv-git 也监听 `User VVExplorerRootChanged`：
+</details>
 
-```lua
-vim.api.nvim_exec_autocmds('User', {
-  pattern = 'VVExplorerRootChanged',
-  data = { root = '/path/to/dir' },
-})
-```
-
-## 开发测试
+<details>
+<summary><strong>开发测试</strong></summary>
 
 ```sh
 ./tests/run.sh [literal-filter]
 ```
 
-要求 Unix-like 系统、Neovim 0.12+、Git、POSIX shell 和已有的 `vv-utils.nvim` 源码；可用 `VV_UTILS`、`NVIM_BIN` 覆盖发现与可执行文件。完整套件需要已有的 `vv-icons.nvim` 源码（可用 `VV_ICONS` 覆盖），它也是生产必需依赖。Git 写入与发布 fixture 仅使用隔离的本地仓库。
+需 Unix-like 系统、Neovim 0.12+、Git 与 `vv-utils.nvim` / `vv-icons.nvim` 源码（可通过 `VV_UTILS` / `VV_ICONS` / `NVIM_BIN` 覆盖）。详见 [共享测试说明](https://github.com/beixiyo/vv-utils.nvim/blob/main/dev/test/README.zh-CN.md)。
 
-共享入口使用隔离 child，不加载个人配置。依赖发现、CI 检出与隔离契约见 [共享测试说明](https://github.com/beixiyo/vv-utils.nvim/blob/main/dev/test/README.zh-CN.md)。Headless 不替代真实 TUI 验证；CI 需设置外层 job timeout。
+</details>
+
+## License
+
+MIT

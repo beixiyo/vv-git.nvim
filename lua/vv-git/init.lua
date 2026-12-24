@@ -8,6 +8,7 @@
 -- 公开 API 只由文件末尾的 Public facade 返回；`_` 前缀方法仅供内部模块协作
 -- 用户命令统一在 setup() 注册，完整清单见 README「公开接口」
 
+local Path = require('vv-utils.path')
 local HL = require('vv-git.hl')
 local RightView = require('vv-git.right.view')
 local Autocmds = require('vv-git.autocmds')
@@ -18,6 +19,14 @@ local M = {}
 ---@class VVGitBinaryConfig
 ---@field intercept boolean  拦截二进制文件：右栏显示文件属性，显式打开时改用系统默认程序 @default true
 ---@field extensions table<string, boolean>  内容探测的扩展名覆盖（小写 key，显式 false 可按文本处理） @default { png = true, jpg = true, jpeg = true, ... }
+
+---@class VVGitImageConfig
+---@field enabled boolean  在支持 Kitty 图形协议占位符的终端（Kitty / Ghostty，含 tmux）内联渲染图片及新旧双栏对比 @default true
+---@field max_size_mb number  自动提取 Git Blob、转码与渲染的单侧最大体积（MiB）；超限只显示属性 @default 20
+---@field max_width integer|false  单侧图片最大列数；`false` 表示跟随所在窗口可用内宽 @default false
+---@field max_height integer|false  单侧图片最大行数；`false` 表示跟随所在窗口可用高度 @default false
+---@field zoom boolean|VVImageZoomConfig  点击单栏或双栏对比图片时弹出 90% 居中放大浮窗；传表可配置 `min_scale`（默认 1.0=100%）、`max_scale`（默认 5.0=500%）、`ratio` 等，`false` 禁用
+--- @default true
 
 ---@class VVGitSubrepoConfig
 ---@field depth integer  扫描嵌套子仓库（独立 git 仓库 / submodule）的最大目录深度；0 = 不扫描。可用 `:VVGitSubrepoDepth <n>` 临时改（不持久化） @default 0
@@ -51,6 +60,7 @@ local M = {}
 ---@field highlights? table<string, vim.api.keyset.highlight>  -- 覆盖任意 VVGit* 高亮组，叠在自动计算值之上；切主题后仍生效；nil 表示不覆盖 @default nil
 ---@field before_open? fun():fun()?  创建 vv-git tab 前执行，可返回退出后的恢复函数；用于由配置层临时挂起互斥 UI，不让 vendor 直接依赖其它插件；nil 表示不执行 @default nil
 ---@field binary VVGitBinaryConfig
+---@field image VVGitImageConfig  图片预览与新旧对比；输入可简写为布尔值，见 `VVGitOpts` @default { enabled = true, max_size_mb = 20, max_width = false, max_height = false }
 ---@field keymap_select string  -- 切换当前文件选中状态的键位 @default '<Tab>'
 ---@field keymap_next_file string|false  -- diff buffer 内切换到下一个文件；false 禁用 @default '<C-j>'
 ---@field keymap_prev_file string|false  -- diff buffer 内切换到上一个文件；false 禁用 @default '<C-k>'
@@ -61,10 +71,12 @@ local M = {}
 ---@field worktree VVGitWorktreeConfig  worktree 管理器策略 @default 见 VVGitWorktreeConfig
 
 ---@class (partial) VVGitBinaryOpts: VVGitBinaryConfig
+---@class (partial) VVGitImageOpts: VVGitImageConfig
 ---@class (partial) VVGitSubrepoOpts: VVGitSubrepoConfig
 ---@class (partial) VVGitWorktreeOpts: VVGitWorktreeConfig
 ---@class (partial) VVGitOpts: VVGitConfig
 ---@field binary? VVGitBinaryOpts
+---@field image? VVGitImageOpts|boolean
 ---@field subrepo? VVGitSubrepoOpts
 ---@field worktree? VVGitWorktreeOpts
 
@@ -158,7 +170,7 @@ local defaults = {
   worktree = {
     path = function(root, branch)
       local short = branch:match('/([^/]+)$') or branch
-      return vim.fs.joinpath(root, '.worktrees', short)
+      return Path.join(root, '.worktrees', short)
     end,
   },
   binary = {
@@ -179,6 +191,13 @@ local defaults = {
       pdf = true, doc = true, docx = true, xls = true, xlsx = true, ppt = true, pptx = true,
       sqlite = true, db = true,
     },
+  },
+  image = {
+    enabled = true,
+    max_size_mb = 20,
+    max_width = false,
+    max_height = false,
+    zoom = true,
   },
 }
 
@@ -255,6 +274,37 @@ function M.setup(opts, deps)
   if type(configured.yank_notify) ~= 'boolean' then
     error('vv-git: yank_notify must be a boolean')
   end
+
+  if configured.image == false then
+    configured.image = vim.tbl_extend('force', vim.deepcopy(defaults.image), { enabled = false })
+  elseif configured.image == true then
+    configured.image = vim.deepcopy(defaults.image)
+  end
+  if type(configured.image) ~= 'table' or type(configured.image.enabled) ~= 'boolean' then
+    error('vv-git: image.enabled must be a boolean')
+  end
+  if type(configured.image.max_size_mb) ~= 'number' or configured.image.max_size_mb <= 0 then
+    error('vv-git: image.max_size_mb must be a positive number')
+  end
+  local function valid_dim(v)
+    return v == false or (type(v) == 'number' and v > 0 and v % 1 == 0)
+  end
+  if not valid_dim(configured.image.max_width) then
+    error('vv-git: image.max_width must be a positive integer or false')
+  end
+  if not valid_dim(configured.image.max_height) then
+    error('vv-git: image.max_height must be a positive integer or false')
+  end
+  if type(configured.image.zoom) ~= 'boolean' and type(configured.image.zoom) ~= 'table' then
+    error('vv-git: image.zoom must be a boolean or table')
+  end
+  if type(configured.image.zoom) == 'table' then
+    local ok, err = pcall(require('vv-utils.image').zoom.resolve_config, configured.image.zoom)
+    if not ok then
+      local detail = tostring(err):gsub('^.-vv%-utils%.image%.zoom:%s*', '')
+      error('vv-git: image.zoom: ' .. detail)
+    end
+  end
   -- subrepo.prune 用「覆盖」语义：用户传了就整体替换默认列表（含空列表）
   -- 显式保证该语义，不依赖 tbl_deep_extend 在不同 Neovim 版本对列表的处理
   if opts and opts.subrepo and opts.subrepo.prune ~= nil then
@@ -278,10 +328,11 @@ function M.setup(opts, deps)
     on_close          = function() M.close() end,
     on_goto_file      = function() M._goto_file() end,
     on_toggle_stage   = function() M._toggle_view_stage() end,
-    on_next_file      = function() M._navigate_view_file(1) end,
-    on_prev_file      = function() M._navigate_view_file(-1) end,
+    on_next_file      = function(count) M._navigate_view_file(1, count) end,
+    on_prev_file      = function(count) M._navigate_view_file(-1, count) end,
     on_help           = function() M._view_help() end,
     on_toggle_panel   = function() M.toggle_panel() end,
+    on_toggle_image   = function() M.toggle_image_view() end,
   })
 
   local function ucmd(name, fn, cfg)
@@ -291,6 +342,9 @@ function M.setup(opts, deps)
   ucmd('VVGitClose',        function() M.close() end)
   ucmd('VVGitToggle',       function() M.toggle() end)
   ucmd('VVGitTogglePanel',  function() M.toggle_panel() end)
+  ucmd('VVGitToggleImage',  function() M.toggle_image_view() end, {
+    desc = 'vv-git: toggle SVG image/text diff view',
+  })
   ucmd('VVGitRefresh',      function() M._manual_refresh() end)
   ucmd('VVGitCompare',      function() M.open() M._compare_pick() end)
   ucmd('VVGitCompareRef',   function(o) M.compare_with_head(o.args) end, { nargs = 1 })
@@ -546,7 +600,7 @@ function M.get_node_path()
   local id = require('vv-git.core.keymaps').id_under_cursor(state)
   if not id or not id.node then return nil end
   local root = select(1, require('vv-git.subrepo').parse_section_id(id.section or ''))
-  return vim.fs.normalize((root or state.git_root) .. '/' .. id.node.relpath)
+  return Path.resolve(root or state.git_root, id.node.relpath)
 end
 
 --- 返回当前操作目标的绝对路径；存在多选时返回全部选中文件，否则返回光标节点
@@ -561,7 +615,7 @@ function M.get_target_paths()
   for key in pairs(state.selection or {}) do
     local root, _, relpath = Subrepo.parse_sel_key(key)
     if relpath then
-      unique[vim.fs.normalize((root or state.git_root) .. '/' .. relpath)] = true
+      unique[Path.resolve(root or state.git_root, relpath)] = true
     end
   end
 
@@ -582,7 +636,7 @@ function M.get_node_dir()
 
   if not id or not id.node then return nil end
   local root = select(1, require('vv-git.subrepo').parse_section_id(id.section or ''))
-  local path = vim.fs.normalize((root or state.git_root) .. '/' .. id.node.relpath)
+  local path = Path.resolve(root or state.git_root, id.node.relpath)
 
   return id.node.is_dir and path or vim.fs.dirname(path)
 end
@@ -591,7 +645,7 @@ local Public = {}
 for _, name in ipairs({
   'setup', 'get_config',
   'get_subrepo_depth', 'set_subrepo_depth',
-  'open', 'close', 'toggle', 'toggle_panel', 'refresh',
+  'open', 'close', 'toggle', 'toggle_panel', 'toggle_image_view', 'refresh',
   'is_open', 'get_context',
   'show_commit', 'compare_with_head', 'compare_refs', 'compare_file', 'stop_compare',
   'get_node_path', 'get_target_paths', 'get_node_dir',

@@ -10,10 +10,11 @@ local M = {}
 ---@field close fun()
 ---@field goto_file fun()
 ---@field toggle_stage fun()
----@field next_file fun()
----@field prev_file fun()
+---@field next_file fun(count?:integer)
+---@field prev_file fun(count?:integer)
 ---@field help? fun() 未提供时不安装 g?
 ---@field toggle_panel? fun() 未提供时不安装切换左栏键
+---@field toggle_image? fun() 未提供时不安装 gi 切换 SVG 图形/文本对比
 
 ---@class VVGitRightKeymapOpts
 ---@field callbacks VVGitRightKeymapCallbacks
@@ -39,8 +40,9 @@ local function jump_diff_chunk(direction)
   local win = api.nvim_get_current_win()
   if not api.nvim_get_option_value('diff', { win = win }) then return end
 
+  local count = vim.v.count1
   Scroll.with_view_animation(win, function()
-    pcall(api.nvim_command, 'normal! ' .. direction .. 'czz')
+    pcall(api.nvim_command, 'normal! ' .. count .. direction .. 'czz')
   end)
 end
 
@@ -87,22 +89,28 @@ function M.new(opts)
   if callbacks.help then
     specs[#specs + 1] = { 'g?', callbacks.help, 'help' }
   end
+  if callbacks.toggle_image then
+    specs[#specs + 1] = { 'gi', callbacks.toggle_image, 'toggle_svg_view' }
+  end
 
   if opts.toggle_panel_key and callbacks.toggle_panel then
     specs[#specs + 1] = { opts.toggle_panel_key, callbacks.toggle_panel, 'toggle_panel' }
   end
 
   if opts.next_file_key then
-    specs[#specs + 1] = { opts.next_file_key, callbacks.next_file, 'next_file' }
+    specs[#specs + 1] = { opts.next_file_key, function() callbacks.next_file(vim.v.count1) end, 'next_file' }
   end
   if opts.prev_file_key then
-    specs[#specs + 1] = { opts.prev_file_key, callbacks.prev_file, 'prev_file' }
+    specs[#specs + 1] = { opts.prev_file_key, function() callbacks.prev_file(vim.v.count1) end, 'prev_file' }
   end
   -- fold 键使用独立 desc 前缀：它们只是原生命令的透传，不进入 g? 帮助列表
   for _, cmd in ipairs(FOLD_CMDS) do
     specs[#specs + 1] = {
       cmd,
-      function() pcall(api.nvim_command, 'normal! ' .. cmd) end,
+      function()
+        local count = vim.v.count > 0 and tostring(vim.v.count) or ''
+        pcall(api.nvim_command, 'normal! ' .. count .. cmd)
+      end,
       cmd,
       'vv-git fold: ',
     }
@@ -120,9 +128,11 @@ function M.new(opts)
     local installed = {}
     local esc_enabled = RemoteEsc.enabled()
     for _, spec in ipairs(specs) do
-      -- 远程会话不绑定 <Esc> 关闭（见 remote_esc.lua），只留 q
+      -- 远程会话不绑定 <Esc> 关闭（见 remote_esc.lua），只留 q；
+      -- chunk 跳转与 gi 仅安装在只读 scratch / 属性 buffer 上，避免覆盖可编辑工作区 buffer 的原生 gi
       local chunk = spec[3] == 'next_chunk' or spec[3] == 'prev_chunk'
-      if (spec[1] ~= '<Esc>' or esc_enabled) and (not chunk or vim.b[buf].vv_git_scratch) then
+      local scratch_only = chunk or spec[3] == 'toggle_svg_view'
+      if (spec[1] ~= '<Esc>' or esc_enabled) and (not scratch_only or vim.b[buf].vv_git_scratch) then
         vim.keymap.set('n', spec[1], spec[2], {
           buffer = buf,
           silent = true,

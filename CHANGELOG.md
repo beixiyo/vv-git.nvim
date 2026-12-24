@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 - 2026-12-24
+
+### Added
+
+- 图片、SVG 预览与新旧双栏图片对比
+- SVG 视图切换：`gi` or `:VVGitToggleImage` / `toggle_image_view()`
+
+### Changed
+
+- 全仓路径规范化
+
 ## 0.5.5 - 2026-12-16
 
 ### Changed

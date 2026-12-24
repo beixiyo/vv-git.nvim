@@ -28,6 +28,28 @@ function L.new(context)
     RightView.show(state, node, section, narrow(), view.root)
   end)
 
+  M.toggle_image_view = State.guarded(function(state)
+    local cfg = config()
+    if not cfg.image or cfg.image.enabled == false then
+      vim.notify('[vv-git] Image rendering is disabled in config', vim.log.levels.WARN)
+      return
+    end
+    state.svg_image_view = not state.svg_image_view
+    vim.notify('[vv-git] SVG image view: ' .. (state.svg_image_view and 'on' or 'off'), vim.log.levels.INFO)
+
+    -- 左栏移动后可能仍在防抖或读取 Blob，优先使用光标目标，而不是旧的右栏
+    if state.panel and state.panel.win == vim.api.nvim_get_current_win() then
+      local id = Keymaps.id_under_cursor(state)
+      if id and not id.section_header and id.node and not id.node.is_dir then
+        state.cur_path = id.node.relpath
+        state.cur_section = id.section
+        RightView.show(state, id.node, id.base, narrow(), id.root or state.git_root)
+        return
+      end
+    end
+    M._reshow_view()
+  end)
+
   M._preview = State.guarded(function(state)
     if not config().preview then return end
     if not state.panel or state.panel.win ~= vim.api.nvim_get_current_win() then return end
@@ -42,7 +64,8 @@ function L.new(context)
     local root = id.root or state.git_root
     local view = state.view
 
-    if view and view.path == node.relpath and view.section == id.base and view.root == root
+    if view and RightView.is_attached_current(state)
+      and view.path == node.relpath and view.section == id.base and view.root == root
         and (view.node and view.node.xy) == node.xy
         and view.b_win and vim.api.nvim_win_is_valid(view.b_win) then
       return
@@ -83,7 +106,7 @@ function L.new(context)
 
   -- 从右侧 buffer 切换左栏中的上/下一个文件。只移动 panel 光标，不把焦点
   -- 切到 panel；RightView 的 restore 机制会在异步 show 完成后回到触发窗口
-  M._navigate_view_file = State.guarded(function(state, direction)
+  M._navigate_view_file = State.guarded(function(state, direction, count)
     local panel = state.panel
     if not panel or not panel.win or not vim.api.nvim_win_is_valid(panel.win) then return end
 
@@ -92,7 +115,7 @@ function L.new(context)
       local node = id and id.node
       local root = id and (id.root or state.git_root)
       return node and not node.is_dir and root
-    end)
+    end, count)
     if not target then return end
 
     local restore_win = vim.api.nvim_get_current_win()

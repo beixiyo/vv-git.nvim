@@ -10,6 +10,7 @@
 --   - 单栏 → 双栏切换：在 b_win 左侧新建 a_win
 
 local api = vim.api
+local Path = require('vv-utils.path')
 local Git = require('vv-git.git')
 local InlineDiff = require('vv-git.inline_diff')
 local FilePolicy = require('vv-git.file_policy')
@@ -20,6 +21,7 @@ local RightOptions = require('vv-git.right.options')
 local Buffers = require('vv-git.right.buffers')
 local Conflict = require('vv-git.right.conflict')
 local DirSummary = require('vv-git.right.dir_summary')
+local RightImage = require('vv-git.right.image')
 local Layout = require('vv-git.right.layout')
 local Plan = require('vv-git.right.plan')
 local Timer = require('vv-utils.timer')
@@ -33,17 +35,18 @@ local M = {}
 ---@field on_close fun()
 ---@field on_goto_file fun()
 ---@field on_toggle_stage fun()
----@field on_next_file fun()
----@field on_prev_file fun()
+---@field on_next_file fun(count?:integer)
+---@field on_prev_file fun(count?:integer)
 ---@class VVGitViewHandlerOverrides
 ---@field get_config? fun():VVGitConfig
 ---@field on_close? fun()
 ---@field on_goto_file? fun()
 ---@field on_toggle_stage? fun()
----@field on_next_file? fun()
----@field on_prev_file? fun()
+---@field on_next_file? fun(count?:integer)
+---@field on_prev_file? fun(count?:integer)
 ---@field on_help? fun()
 ---@field on_toggle_panel? fun()
+---@field on_toggle_image? fun()
 local handlers = {
   -- 未注入时（只直接使用本模块的调用方）在调用期读取 init 已规格化的配置；
   -- 不在加载期读取，因为 init 加载时会 require 本模块
@@ -55,6 +58,7 @@ local handlers = {
   on_prev_file     = function() end,
   on_help          = function() end,
   on_toggle_panel  = function() end,
+  on_toggle_image  = function() end,
 }
 
 local right_keymaps
@@ -68,10 +72,11 @@ local function configure_runtime()
       close = function() handlers.on_close() end,
       goto_file = function() handlers.on_goto_file() end,
       toggle_stage = function() handlers.on_toggle_stage() end,
-      next_file = function() handlers.on_next_file() end,
-      prev_file = function() handlers.on_prev_file() end,
+      next_file = function(count) handlers.on_next_file(count) end,
+      prev_file = function(count) handlers.on_prev_file(count) end,
       help = function() handlers.on_help() end,
       toggle_panel = function() handlers.on_toggle_panel() end,
+      toggle_image = function() handlers.on_toggle_image() end,
     },
     toggle_panel_key = config.keymap_toggle_panel,
     next_file_key = config.keymap_next_file,
@@ -344,15 +349,29 @@ function M.show(state, node, section, force_single, root)
 
   local owner = root or state.git_root
   local abspath = owner .. '/' .. node.relpath
+  local cfg = handlers.get_config()
   local info = not node.is_dir and binary_info(abspath) or nil
+  -- 工作区可能已被替换，历史版本要按各自的 Blob 验证图片
+  local historical = section == 'compare' or section == 'staged' or section == 'conflicts'
+  local is_image = info ~= nil and RightImage.is_image_candidate(abspath, historical)
+  if not node.is_dir
+    and not info
+    and state.svg_image_view == true
+    and cfg.image
+    and cfg.image.enabled ~= false
+    and RightImage.is_svg_candidate(abspath, historical)
+  then
+    info = require('vv-utils.fs.file_probe').inspect(abspath)
+    is_image = true
+  end
 
   local xy = node.xy or ''
   local compare = state.compare
   local plan
   local intrinsic_single
 
-  -- 目录和二进制都只有单侧内容可展示，没有 a/b 两版可比，走同一条单栏路径
-  if node.is_dir or info then
+  -- 目录和非图片二进制只有单侧属性可展示；图片按版本变更支持新旧双栏对比，复用 Plan 路由
+  if node.is_dir or (info and not is_image) then
     intrinsic_single = true
   else
     plan = Plan.resolve({
@@ -416,6 +435,7 @@ function M.show(state, node, section, force_single, root)
   if state.view and state.view._inline_cleanup then
     pcall(state.view._inline_cleanup)
   end
+  RightImage.clear(state)
 
   -- 本次 show 持有 reshow 目标时，把绑定的全局清掉（消费成功 / 被超越丢弃都要清），
   -- 避免 _reshow_restore_win / _reshow_restore_req 残留泄漏到后续 preview
@@ -571,6 +591,52 @@ function M.show(state, node, section, force_single, root)
 
     focus_back_to_panel()
     if state.view.b_snapshot then schedule_promote(state, req_id) end
+  end)
+
+  -- 双栏只读信息/图片对比挂载：复用 a_win + b_win 与比例，但不启用文本 diffthis / scrollbind，
+  -- 防止 Vim 文本 diff 把图片占位行涂上 DiffChange 底色或折成 diff fold
+  local attach_dual_info = while_attaching(function(a_buf, b_buf)
+    local b_win, a_win = right_layout.ensure(state, true)
+    if not a_win or not b_win then
+      Buffers.wipe_scratch({ a_buf, b_buf })
+      vim.notify('[vv-git] Failed to create diff window', vim.log.levels.ERROR); return
+    end
+
+    state.view = {
+      mode = 'diff2', section = section, path = node.relpath, root = owner,
+      a_win = a_win, a_buf = a_buf,
+      b_win = b_win, b_buf = b_buf,
+      node = node, intrinsic_single = intrinsic_single, _show_req_id = req_id,
+    }
+    right_layout.keep_scrollbar(b_win)
+
+    local ratio = handlers.get_config().diff_ratio
+    if ratio and ratio[1] and ratio[2] and (ratio[1] + ratio[2]) > 0 then
+      local total = api.nvim_win_get_width(a_win) + api.nvim_win_get_width(b_win)
+      api.nvim_win_set_width(a_win, math.floor(total * ratio[1] / (ratio[1] + ratio[2])))
+    end
+
+    for _, pair in ipairs({ { a_win, a_buf }, { b_win, b_buf } }) do
+      right_options.restore(pair[1])
+      local ok, err = pcall(api.nvim_win_set_buf, pair[1], pair[2])
+      if not ok and not tostring(err):find('E828') then error(err) end
+    end
+
+    if prev_b_buf and prev_b_buf ~= b_buf then right_keymaps.remove(prev_b_buf) end
+    right_keymaps.install(a_buf)
+    right_keymaps.install(b_buf)
+    right_keymaps.block_insert(a_buf)
+    right_keymaps.block_insert(b_buf)
+
+    if section == 'conflicts' then
+      Conflict.set_winbar(a_win, state, 'HEAD', owner)
+      Conflict.set_winbar(b_win, state, 'MERGE_HEAD', owner)
+    else
+      Conflict.clear_winbar(a_win)
+      Conflict.clear_winbar(b_win)
+    end
+
+    focus_back_to_panel()
   end)
 
   -- 双栏挂载：a_win + b_win，apply diff opts，延迟 zX + syncbind
@@ -813,16 +879,33 @@ function M.show(state, node, section, force_single, root)
   end
 
   -- Plan 只决定目标形态；异步请求、fallback、资源清理和 attach 生命周期仍由 view 执行
+  local function attach_plain_binary()
+    local lines = FileFormat.lines(assert(info), { display_path = node.relpath })
+    local buf = Buffers.create_info(lines, abspath)
+    FileHighlight.apply(buf)
+    attach_single(buf, nil, nil)
+  end
+
   if node.is_dir then
     local lines = DirSummary.lines(node, node.relpath)
     local buf = Buffers.create_info(lines, abspath)
     FileHighlight.apply(buf)
     attach_single(buf, nil, nil)
+  elseif is_image then
+    RightImage.show(state, {
+      owner = owner,
+      node = node,
+      section = section,
+      plan = assert(plan),
+      config = handlers.get_config(),
+      alive = alive,
+      create_info_buf = Buffers.create_info,
+      attach_single = attach_single,
+      attach_dual_info = attach_dual_info,
+      attach_plain_binary = attach_plain_binary,
+    })
   elseif info then
-    local lines = FileFormat.lines(info, { display_path = node.relpath })
-    local buf = Buffers.create_info(lines, abspath)
-    FileHighlight.apply(buf)
-    attach_single(buf, nil, nil)
+    attach_plain_binary()
   elseif plan.kind == 'single_rev' then
     render_single_rev(assert(plan.rev), assert(plan.path), assert(plan.side))
   elseif plan.kind == 'single_worktree' then
@@ -876,7 +959,7 @@ function M.promote(state)
     view._inline_navigation.pending = false
   end
   return while_attaching(function()
-    local ok, real = pcall(Buffers.get_worktree, vim.fs.normalize(view.root .. '/' .. view.path))
+    local ok, real = pcall(Buffers.get_worktree, Path.resolve(view.root, view.path))
     if not ok then return false end
     local saved = api.nvim_win_call(b_win, vim.fn.winsaveview)
     if view._inline_cleanup then view._inline_cleanup() end
@@ -947,6 +1030,7 @@ end
 
 ---@param state table
 function M.close(state)
+  RightImage.clear(state)
   state._diff_sync_run = nil
   if state._diff_sync then
     state._diff_sync:dispose()

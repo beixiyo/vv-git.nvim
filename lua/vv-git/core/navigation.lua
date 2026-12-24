@@ -1,5 +1,7 @@
 -- 左侧树导航的纯计算：筛选、排序并返回目标条目，不读取或修改运行时状态
 
+local TreeModel = require('vv-utils.tree_panel.model')
+
 local M = {}
 
 ---@class VVGitNavigationEntry
@@ -24,22 +26,21 @@ end
 ---@param current_lnum integer
 ---@param direction 1|-1
 ---@param predicate? fun(id:table):boolean
+---@param count? integer @default 1
 ---@return VVGitNavigationEntry?
-function M.move(id_by_line, current_lnum, direction, predicate)
+function M.move(id_by_line, current_lnum, direction, predicate, count)
   local candidates = entries(id_by_line, predicate)
   if #candidates == 0 then return nil end
 
-  if direction > 0 then
-    for _, entry in ipairs(candidates) do
-      if entry.lnum > current_lnum then return entry end
-    end
-    return candidates[1]
+  local lines = {}
+  local by_line = {}
+  for _, entry in ipairs(candidates) do
+    lines[#lines + 1] = entry.lnum
+    by_line[entry.lnum] = entry
   end
 
-  for i = #candidates, 1, -1 do
-    if candidates[i].lnum < current_lnum then return candidates[i] end
-  end
-  return candidates[#candidates]
+  local target = TreeModel.move_target(lines, current_lnum, direction > 0 and 1 or -1, count)
+  return target and by_line[target] or nil
 end
 
 ---@param id_by_line table<integer, table>

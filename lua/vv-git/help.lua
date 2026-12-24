@@ -57,6 +57,7 @@ local ACTIONS = {
   prev_chunk    = shared('View', RawUI.arrow_up),
   refresh       = custom('View', '󰑐', 'MiniIconsCyan'),
   toggle_diff_folds = shared('View', RawUI.fold_open),
+  toggle_svg_view   = shared('View', RawUI.window),
   help          = shared('View', RawUI.keymaps),
   __close       = shared('View', RawUI.quit),
 }

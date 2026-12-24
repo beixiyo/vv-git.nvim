@@ -34,7 +34,7 @@ local function scroll_diff(direction)
   if not State.has() then return end
   local target = pick_scroll_anchor(State.get().view)
   if not target or not vim.api.nvim_win_is_valid(target) then return end
-  Scroll.window(target, direction * 5)
+  Scroll.window(target, direction * 5 * vim.v.count1)
 end
 
 -- 在左侧面板里驱动右侧 diff 窗口跳转到下/上一个 chunk
@@ -46,10 +46,11 @@ local function jump_chunk(direction)
   if not State.has() then return end
   local target = pick_scroll_anchor(State.get().view)
   if not target or not vim.api.nvim_win_is_valid(target) then return end
+  local count = vim.v.count1
   Scroll.with_view_animation(target, function()
     -- ]czz / [czz：跳到 chunk 后把落点居中，和「打开文件自动跳首个变更 + zz」一致
     -- zz 在锚点窗执行，scrollbind 会带动另一侧同步居中
-    pcall(vim.cmd, 'normal! ' .. direction .. 'czz')
+    pcall(vim.cmd, 'normal! ' .. count .. direction .. 'czz')
   end)
 end
 
@@ -62,7 +63,9 @@ local function navigate(state, direction)
   local target = Navigation.move(
     state.panel.id_by_line,
     current,
-    direction == 'j' and 1 or -1
+    direction == 'j' and 1 or -1,
+    nil,
+    vim.v.count1
   )
   if target then vim.api.nvim_win_set_cursor(state.panel.win, { target.lnum, 0 }) end
 end
@@ -265,6 +268,7 @@ function L.install(state, M)
   map('H',             function() M._compare_pick() end,           'compare_pick')
   map('gc',            function() M._commit_show_pick() end,        'commit_show')
   map('gw',            function() M._worktree_pick() end,           'worktree_pick')
+  map('gi',            function() M.toggle_image_view() end,        'toggle_svg_view')
   map('g?',            function() Help.open(state) end,            'help')
 
   for _, key in ipairs({ 'I', 'a', 'A', 'O', 'S', 'C' }) do
